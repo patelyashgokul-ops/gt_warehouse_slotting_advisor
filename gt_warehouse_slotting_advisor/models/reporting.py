@@ -421,8 +421,12 @@ class RunActivities(models.Model):
         if (self.state == 'completed' and policy.notify_manager and manager.active
                 and manager.has_group('gt_warehouse_slotting_advisor.group_manager')
                 and self.company_id in manager.company_ids and self.warehouse_id in manager.slotting_warehouse_ids):
+            capacity_alerts = len(self.exception_ids.filtered(
+                lambda e: e.code in ('BIN_OVER_CAPACITY', 'RACK_OVER_CAPACITY')))
+            summary = (_('Warehouse analysis complete; %s capacity exceptions require review') % capacity_alerts
+                if capacity_alerts else _('Warehouse analysis complete; review results and capacity exceptions'))
             self.sudo().with_context({}).activity_schedule('mail.mail_activity_data_todo',user_id=manager.id,
-                summary=_('Warehouse analysis complete; review results and capacity exceptions'))
+                summary=summary)
         return result
 
 

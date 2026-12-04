@@ -271,6 +271,36 @@ class TestReporting(SlottingFixture):
         self.assertEqual(rec.workflow_state,'deferred')
         self.rejects(lambda:rec.with_user(self.users['operator']).export_data(['hourly_labor_cost','net_benefit']))
 
+    def test_P5_T089_T091_T094_actual_capacity_summary_activity(self):
+        run = self.request()
+        run.policy_id.with_user(self.users['manager']).write({'notify_manager': True})
+        self.physical_profile()
+        self.storage()
+        self.stock(qty=3000)
+        self.execute(run)
+        alerts = run.exception_ids.filtered(lambda e: e.code in ('BIN_OVER_CAPACITY', 'RACK_OVER_CAPACITY'))
+        self.assertTrue(alerts)
+        self.assertEqual(len(run.activity_ids), 1)
+        self.assertIn('%s capacity exceptions' % len(alerts), run.activity_ids.summary)
+        self.assertEqual(run.activity_ids.user_id, self.users['manager'])
+        self.rejects(run.action_run)
+        self.assertEqual(len(run.activity_ids), 1)
+        run.activity_ids.action_feedback(feedback='Reviewed; configuration requires attention')
+        self.assertTrue(alerts.exists())
+        self.assertTrue(self.dashboard()['issues'])
+
+    def test_P5_T093_T098_stale_activity_cannot_restore_approval(self):
+        rec = self.approved()
+        rec.plan_id.run_id.policy_id.with_user(self.users['manager']).write({'notify_manager': True})
+        self.stock(qty=-1)
+        rec.action_revalidate()
+        self.assertEqual(rec.workflow_state, 'stale')
+        self.assertEqual(len(rec.activity_ids), 1)
+        self.assertEqual(rec.activity_ids.user_id, self.users['manager'])
+        rec.activity_ids.action_feedback(feedback='Acknowledged')
+        self.assertEqual(rec.workflow_state, 'stale')
+        self.rejects(rec.action_create_transfer)
+
     def test_P5_T099_T114_views_exports_and_scope_revocation(self):
         rec=self.recommendation()
         for role in ('viewer','planner','manager'):
