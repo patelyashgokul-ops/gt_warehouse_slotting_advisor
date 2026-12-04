@@ -4,6 +4,7 @@ from threading import Barrier
 import json
 import logging
 import time
+import faulthandler
 
 from psycopg2.errors import DeadlockDetected, SerializationFailure
 from odoo import api
@@ -20,11 +21,13 @@ class TestSlottingConcurrency(TransactionCase):
     def fixture(self, case):
         # Explicit test-only commits, never business-method commits. Each fixture
         # is an isolated company retained in the disposable database as evidence.
+        _logger.info('CONCURRENCY fixture start %s',case)
         with self.registry.cursor() as cr:
             env=api.Environment(cr,1,{})
             data=build_case(env,case)
             env.flush_all()
             cr.commit()
+            _logger.info('CONCURRENCY fixture committed %s',case)
             return data
 
     def race(self, data, operations):
@@ -32,6 +35,7 @@ class TestSlottingConcurrency(TransactionCase):
         registry=self.registry
 
         def worker(index):
+            _logger.info('CONCURRENCY worker start %s',index)
             retries=0
             start=time.monotonic()
             for attempt in range(4):
@@ -41,6 +45,7 @@ class TestSlottingConcurrency(TransactionCase):
                     # Establish both RR snapshots before allowing either operation.
                     _=rec.workflow_state
                     if not attempt:
+                        _logger.info('CONCURRENCY worker barrier %s',index)
                         barrier.wait(timeout=20)
                     try:
                         result=operations[index](env,rec,data)
@@ -55,9 +60,14 @@ class TestSlottingConcurrency(TransactionCase):
                         return dict(outcome='blocked',reason=str(exc),retries=retries,seconds=time.monotonic()-start)
             raise AssertionError('Whole-transaction retry budget exhausted')
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futures=[pool.submit(worker,i) for i in range(2)]
-            return [f.result(timeout=45) for f in futures]
+        with open('.test/warehouse_slotting_advisor/phase_04/thread_diagnostics.txt','w') as diagnostic:
+            faulthandler.dump_traceback_later(25,file=diagnostic)
+            try:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    futures=[pool.submit(worker,i) for i in range(2)]
+                    return [f.result(timeout=45) for f in futures]
+            finally:
+                faulthandler.cancel_dump_traceback_later()
 
     def run_approval_case(self, case):
         data=self.fixture(case)
