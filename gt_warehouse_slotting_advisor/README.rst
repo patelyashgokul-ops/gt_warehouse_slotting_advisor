@@ -1,6 +1,6 @@
-Warehouse Slotting Advisor - Phase 2
+Warehouse Slotting Advisor - Phase 4
 ====================================
-Publisher: Golok Technology | Version 20.0.2.0.0 | Odoo 20 Community
+Publisher: Golok Technology | Version 20.0.4.0.0 | Odoo 20 Community
 Support / Schedule Demo: patelyash.gokul@gmail.com
 
 Configuration
@@ -96,3 +96,48 @@ Optional demo: demo.phase3_fixture.create_planning_demo(env), restricted to name
 disposable demo databases. It extends the Phase 2 fixture and creates no advisor
 relocation transfers. The full completion report and measured evidence are in the
 same phase_03 directory. Publication remains NOT READY TO PUBLISH.
+
+Phase 4 controlled relocation
+-----------------------------
+Managers review the Approval Queue, run Revalidate and use Manager Decision to
+approve, reject, defer or cancel. Rejection, deferral and cancellation need a
+meaningful reason. Approval acquires a capacity obligation after checking current
+full-source stock, exact locations, bin/rack capacity, incoming stock and financial
+assumptions. It creates no physical movement or stock reservation. Original
+calculations remain immutable; material changes require a new revision. New
+revisions never silently supersede active approved or executing relocations.
+
+Create Internal Transfer needs both manager authorization and standard Inventory
+creation rights. Configure an active warehouse-specific Internal Transfers operation
+type. The one linked transfer starts draft. Repeated requests return the existing
+transfer, including its cancelled historical record; replacements require a new
+recommendation. Capacity Commitments and Audit History are read-only.
+
+Stock operators follow standard Odoo confirmation, reservation and validation.
+Administrators must explicitly assign the operator's allowed slotting warehouses;
+this does not grant financial access or new standard Inventory permissions. Execute
+the entire approved loose, untracked, company-owned SKU to the one approved bin.
+Changing product, demand, UoM, locations, ownership, packages or advisor linkage is
+blocked. Partial completion, excess quantities, backorders and duplication are
+unsupported. The relocation's own legitimate reservations are recognized; unrelated
+reservations block it. Current stock and capacity are checked before physical
+execution, including lower-level stock completion entry points.
+
+Completion and commitment fulfillment require actual matching native stock
+evidence. Revalidate can persist a stale reason; stale transfers keep their capacity
+obligation until safely cancelled. Use the manager decision workflow to cancel
+unfinished transfers with a reason. Completed moves cannot be erased or reversed
+by the advisor. Reconcile Status detects inconsistent evidence without moving stock.
+
+Audit success events share business transactions. Exceptions that roll back cannot
+promise durable failure audit rows; diagnostic server logs retain the blocked
+operation's reason. Audit protection covers application authorization, not database
+administrators. Generic internal review activities contain no financial assumptions.
+
+Warehouse transaction fences also coordinate supported ordinary stock quantity and
+reservation mutations. They do not enforce advisor bin/rack capacity on unrelated
+Inventory movements. Large or heavily contended warehouses need measured validation.
+No automatic transfer execution, scheduled analysis, final dashboard or accounting
+savings entries are introduced. Estimated labor value remains an estimate after a
+relocation completes. Phase 4 evidence and the Phase 5 interface contract are under
+.test/warehouse_slotting_advisor/phase_04/. Publication: NOT READY TO PUBLISH.
