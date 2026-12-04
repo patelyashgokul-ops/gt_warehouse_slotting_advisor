@@ -1,6 +1,9 @@
 """Phase 2 integration tests using the Phase 1 company, warehouse and role fixtures."""
 from datetime import timedelta
 from unittest.mock import patch
+import hashlib
+import json
+import logging
 import time
 
 from odoo import fields
@@ -10,6 +13,8 @@ from odoo.tools import mute_logger
 
 from .test_configuration import SlottingFixture
 from ..models.calculations import classify, capacity
+
+_logger = logging.getLogger(__name__)
 
 
 @tagged('post_install', '-at_install', 'slotting_phase2')
@@ -107,6 +112,11 @@ class TestAnalytics(SlottingFixture):
         self.assertEqual(quant_before, self.env['stock.quant'].search([]).read(['quantity', 'reserved_quantity', 'product_id', 'location_id']))
         self.assertEqual(transfers_before, self.env['stock.picking'].search([]).ids)
         self.assertEqual(schedulers_before, self.env['ir.cron'].search([]).read(['active']))
+        _logger.info('SLOTTING_STOCK_SAFETY %s', json.dumps(dict(
+            quant_digest_before=hashlib.sha256(json.dumps(quant_before, sort_keys=True).encode()).hexdigest(),
+            quant_digest_after=hashlib.sha256(json.dumps(self.env['stock.quant'].search([]).read(['quantity', 'reserved_quantity', 'product_id', 'location_id']), sort_keys=True).encode()).hexdigest(),
+            transfers_before=transfers_before, transfers_after=self.env['stock.picking'].search([]).ids,
+            scheduler_states_unchanged=True)))
 
     def test_T211_T218_T219_T220_T221_scopes_and_boundaries(self):
         run = self.request(analysis_tz='Asia/Kolkata', date_start='2026-11-15', date_end='2026-11-15', working_days=1)
@@ -115,6 +125,8 @@ class TestAnalytics(SlottingFixture):
         self.pick(bins=[self.bin, self.destination], quantities=[5, 6], date='2026-11-14 18:30:00')
         self.pick(date='2026-11-15 18:30:00')
         self.pick(date='2026-11-14 18:29:59')
+        self.stock(location=self.warehouse2.lot_stock_id, qty=100)
+        self.pick(bins=[self.warehouse2.lot_stock_id], operation=self.warehouse2.out_type_id, date='2026-11-14 18:30:00')
         self.execute(run)
         self.assertEqual(run.total_events, 2)
         self.assertEqual(sum(run.velocity_ids.mapped('quantity')), 11)
@@ -166,6 +178,7 @@ class TestAnalytics(SlottingFixture):
         self.assertEqual(run.summary_ids.filtered(lambda v: v.product_id == other).history_status, 'zero')
         self.rejects(lambda: self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(
             policy_id=run.policy_id.id, company_id=self.company.id, warehouse_id=self.warehouse.id,
+            source_bin_ids=[(6, 0, [self.bin.id])],
             date_start='2026-11-01', date_end='2026-11-30', working_days=0)))
 
     def test_T235_T238_T249_T253_occupancy_and_limits(self):
@@ -181,6 +194,7 @@ class TestAnalytics(SlottingFixture):
         self.assertAlmostEqual(row.occupied_volume, 1)
         self.assertAlmostEqual(row.measurements['remaining_volume'], 1)
         self.assertAlmostEqual(row.measurements['volume_utilization'], 50)
+        _logger.info('SLOTTING_BIN_SAMPLE %s', json.dumps(row.measurements))
         sku = self.env['gt.slotting.measurement'].source_eligibility(run.id, self.product.id, self.bin.id)
         self.assertEqual(sku['unreserved'], 65)
         self.assertEqual(sku['executable'], 0)
@@ -205,6 +219,7 @@ class TestAnalytics(SlottingFixture):
         self.assertFalse(row.complete)
         self.assertIsNone(row.measurements['remaining_weight'])
         self.assertFalse(run.rack_ids.complete)
+        _logger.info('SLOTTING_MISSING_WEIGHT %s', json.dumps(run.exception_ids.filtered(lambda e: e.code == 'MISSING_PRODUCT_WEIGHT')[:1].read(['code', 'severity', 'title', 'detail', 'product_id', 'location_id'])))
 
     def test_T254_T261_racks_and_full_source(self):
         run = self.request()
@@ -226,6 +241,7 @@ class TestAnalytics(SlottingFixture):
         cross = service.with_user(self.users['planner']).validate_placement(run.id, self.product.id, 100, self.bin.id, self.destination.id)
         self.assertIn('RACK_OVER_CAPACITY', cross['reasons'])
         self.assertGreater(cross['available_bin_weight'], cross['required_weight'])
+        _logger.info('SLOTTING_RACK_SAMPLE %s', json.dumps(cross))
 
     def test_T264_T267_unsupported_quant_union(self):
         run = self.request()
@@ -347,7 +363,7 @@ class TestAnalytics(SlottingFixture):
         quant.action_apply_inventory()
         scrap = self.env['stock.move'].create(dict(product_id=self.product.id, product_uom_qty=1,
             uom_id=self.product.uom_id.id, location_id=self.bin.id,
-            location_dest_id=self.env.ref('stock.stock_location_scrapped').id))
+            location_dest_id=self.company.scrap_location_id.id))
         scrap._action_confirm()
         scrap.quantity = 1
         scrap.action_scrap()
@@ -470,6 +486,95 @@ class TestAnalytics(SlottingFixture):
             self.rejects(lambda: run.action_run())
             self.assertEqual(run.state, 'draft')
         self.execute(run)
+
+    def test_warehouse_abc_variants_and_sample_evidence(self):
+        run = self.request()
+        attribute = self.env['product.attribute'].create({'name': 'Phase2 independent variant'})
+        values = self.env['product.attribute.value'].create([{'name': n, 'attribute_id': attribute.id} for n in 'ABCDEF'])
+        template = self.env['product.template'].create(dict(name='ABC sample variants', is_storable=True,
+            attribute_line_ids=[(0, 0, {'attribute_id': attribute.id, 'value_ids': [(6, 0, values.ids)]})]))
+        products = template.product_variant_ids.sorted('id')
+        bins = self.env['stock.location'].create([dict(name='ABC source %02d' % i, usage='internal',
+            location_id=self.rack.id, company_id=self.company.id) for i in range(50)])
+        run.source_bin_ids = bins | self.bin
+        picking = self.env['stock.picking'].create(dict(picking_type_id=self.warehouse.out_type_id.id,
+            location_id=self.warehouse.lot_stock_id.id, location_dest_id=self.customer.id))
+        for product, count in zip(products, (50, 30, 10, 7, 3, 0)):
+            if not count:
+                self.stock(product=product, qty=10)
+                continue
+            move = self.env['stock.move'].create(dict(product_id=product.id, product_uom_qty=count + (9 if product == products[0] else 0),
+                uom_id=product.uom_id.id, picking_id=picking.id, location_id=bins[0].id, location_dest_id=self.customer.id))
+            for i, loc in enumerate(bins[:count]):
+                quantities = [5, 3, 2] if product == products[0] and i == 0 else [1]
+                self.stock(product=product, location=loc, qty=20)
+                self.env['stock.move.line'].create([dict(product_id=product.id, move_id=move.id, picking_id=picking.id,
+                    uom_id=product.uom_id.id, location_id=loc.id, location_dest_id=self.customer.id, quantity=q, picked=True) for q in quantities])
+        picking.action_confirm()
+        picking.button_validate()
+        self.assertEqual(picking.state, 'done')
+        picking.date_done = '2026-11-15 12:00:00'
+        self.execute(run)
+        self.assertEqual(run.total_events, 100)
+        summary = run.summary_ids.sorted('product_id')
+        self.assertEqual(summary.mapped('abc'), ['a', 'a', 'b', 'b', 'c', 'unclassified'])
+        split = run.velocity_ids.filtered(lambda r: r.product_id == products[0] and r.location_id == bins[0])
+        self.assertEqual(split.events, 1)
+        self.assertEqual(split.quantity, 10)
+        _logger.info('SLOTTING_PICK_SAMPLE %s', json.dumps(dict(
+            picking=picking.name, move_lines=[5, 3, 2], events=split.events, quantity=split.quantity, product=products[0].display_name, source=bins[0].display_name)))
+        _logger.info('SLOTTING_ABC_SAMPLE %s', json.dumps(summary.read(['product_id', 'events', 'abc', 'event_share', 'cumulative_share', 'history_status'])))
+        run.policy_id.with_user(self.users['manager']).write({'abc_a': 30, 'abc_b': 60})
+        custom = self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(
+            company_id=self.company.id, warehouse_id=self.warehouse.id, policy_id=run.policy_id.id,
+            date_start=run.date_start, date_end=run.date_end, working_days=20, source_bin_ids=[(6, 0, run.source_bin_ids.ids)]))
+        self.execute(custom)
+        self.assertEqual(custom.summary_ids.sorted('product_id').mapped('abc'), ['a', 'b', 'c', 'c', 'c', 'unclassified'])
+
+    def test_unknown_zero_and_overfilled_location_limits(self):
+        run = self.request()
+        self.physical_profile()
+        self.storage()
+        self.stock(qty=10)
+        dp = self.Location.search([('location_id', '=', self.destination.id)])
+        dp.write({'destination_eligible': False, 'volume': 0})
+        self.execute(run)
+        row = run.occupancy_ids.filtered(lambda r: r.location_id == self.destination)
+        self.assertIsNone(row.measurements['volume_limit'])
+        self.assertIsNone(row.measurements['volume_utilization'])
+        dp.write({'volume_limit_known': True})
+        live = self.env['gt.slotting.measurement'].live_occupancy(run.id)
+        self.assertEqual(live['bins'][self.destination.id]['measurements']['volume_limit'], 0)
+        self.stock(location=self.destination, qty=1)
+        live = self.env['gt.slotting.measurement'].live_occupancy(run.id)
+        self.assertEqual(live['bins'][self.destination.id]['readiness'], 'over')
+        self.assertLess(live['bins'][self.destination.id]['measurements']['remaining_volume'], 0)
+
+    def test_missing_volume_and_rack_limit_block(self):
+        run = self.request()
+        self.profile(length=1, width=1, height=1, weight=2)
+        rack = self.storage()
+        rack.write({'max_weight': 0})
+        self.stock(qty=10)
+        self.execute(run)
+        self.assertTrue({'MISSING_PRODUCT_VOLUME', 'MISSING_RACK_LOAD_LIMIT'} <= set(run.exception_ids.mapped('code')))
+        self.assertFalse(run.occupancy_ids.filtered(lambda r: r.location_id == self.bin).complete)
+        self.assertIsNone(run.rack_ids.measurements['remaining_weight'])
+
+    @mute_logger('odoo.addons.gt_warehouse_slotting_advisor.models.analytics')
+    def test_hidden_quants_cannot_appear_as_free_capacity(self):
+        run = self.request()
+        self.physical_profile()
+        self.storage()
+        self.stock(qty=10)
+        self.env['ir.access'].create(dict(name='Test restricted stock rows',
+            model_id=self.env['ir.model']._get('stock.quant').id, operation='r',
+            domain="[('product_id', '!=', %d)]" % self.product.id))
+        service = self.env['gt.slotting.measurement'].with_user(self.users['planner'])
+        self.rejects(lambda: service.live_occupancy(run.id))
+        run.action_run()
+        self.assertEqual(run.state, 'failed')
+        self.assertFalse(run.occupancy_ids)
 
     @mute_logger('odoo.addons.gt_warehouse_slotting_advisor.models.analytics')
     def test_standard_inventory_permission_required_and_viewer_scope(self):

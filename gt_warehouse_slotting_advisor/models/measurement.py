@@ -42,9 +42,23 @@ class Measurement(models.AbstractModel):
 
     def _measure(self, run, locations):
         self._scope(run)
+        # Count-only completeness audits never reveal hidden quantities or record IDs.
+        # An ORM-filtered partial warehouse must not produce a capacity approval.
+        self.env['stock.location'].flush_model(['company_id', 'parent_path', 'usage'])
+        self.env.cr.execute('''SELECT count(*) FROM stock_location
+            WHERE company_id = %s AND parent_path LIKE %s AND usage = 'internal' ''',
+            [run.company_id.id, run.warehouse_id.view_location_id.parent_path + '%'])
+        if self.env.cr.fetchone()[0] != len(locations):
+            raise AccessError(_('Inventory location access is insufficient for a complete warehouse analysis.'))
         quants = self.env['stock.quant'].search([
             ('company_id', '=', run.company_id.id), ('location_id', 'in', locations.ids),
             '|', ('quantity', '!=', 0), ('reserved_quantity', '!=', 0)])
+        self.env['stock.quant'].flush_model(['company_id', 'location_id', 'quantity', 'reserved_quantity'])
+        self.env.cr.execute('''SELECT count(*) FROM stock_quant WHERE company_id = %s
+            AND location_id = ANY(%s) AND (quantity != 0 OR reserved_quantity != 0)''',
+            [run.company_id.id, locations.ids])
+        if self.env.cr.fetchone()[0] != len(quants):
+            raise AccessError(_('Inventory stock access is insufficient for a complete warehouse analysis.'))
         profiles = self.env['gt.slotting.location.profile'].search([
             ('company_id', '=', run.company_id.id), ('warehouse_id', '=', run.warehouse_id.id)])
         product_profiles = self.env['gt.slotting.product.profile'].search([

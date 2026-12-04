@@ -189,6 +189,17 @@ class Run(models.Model):
             ('picking_id.date_done', '>=', start), ('picking_id.date_done', '<', end),
             ('location_id', 'in', sources.ids), ('quantity_product_uom', '>', 0),
             ('move_id.origin_returned_move_id', '=', False), ('move_id.is_inventory', '=', False), ('move_id.is_scrap', '=', False)])
+        self.env.flush_all()
+        self.env.cr.execute('''SELECT count(*) FROM stock_move_line ml
+            JOIN stock_move m ON m.id = ml.move_id JOIN stock_picking p ON p.id = ml.picking_id
+            JOIN stock_picking_type pt ON pt.id = p.picking_type_id
+            WHERE ml.company_id = %s AND ml.state = 'done' AND p.state = 'done'
+            AND pt.id = ANY(%s) AND pt.warehouse_id = %s AND p.date_done >= %s AND p.date_done < %s
+            AND ml.location_id = ANY(%s) AND ml.quantity_product_uom > 0
+            AND m.origin_returned_move_id IS NULL AND m.is_inventory IS NOT TRUE AND m.is_scrap IS NOT TRUE''',
+            [self.company_id.id, self.policy_id.picking_type_ids.ids, self.warehouse_id.id, start, end, sources.ids])
+        if self.env.cr.fetchone()[0] != len(lines):
+            raise AccessError(_('Picking history access is insufficient for a complete analysis.'))
         events = {}
         unreliable = set()
         issues = set()
@@ -249,10 +260,11 @@ class Run(models.Model):
             row['quantity'] += value['quantity']
             row['last_pick'] = max(row['last_pick'], value['last_pick'])
             counts[product] += 1
+        source_ids = set(sources.ids)
         for key in live['skus']:
             grouped.setdefault(key, {'events': 0, 'quantity': 0})
             counts.setdefault(key[0], 0)
-            if key[1] not in sources.ids:
+            if key[1] not in source_ids:
                 unreliable.add(key[0])
         ranking = classify({p: n if p not in unreliable else 0 for p, n in counts.items()}, self.configuration['abc_a'], self.configuration['abc_b'])
         products = self.env['product.product'].with_context(active_test=False).browse(list(counts))
