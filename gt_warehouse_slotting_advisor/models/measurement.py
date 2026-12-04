@@ -1,5 +1,6 @@
 """Batch physical measurements and reusable, conservative placement validation."""
 from collections import defaultdict
+import math
 
 from odoo import fields, models, _
 from odoo.exceptions import AccessError, ValidationError
@@ -79,9 +80,16 @@ class Measurement(models.AbstractModel):
             b = bins[loc.id]
             key = (product.id, loc.id)
             sku = skus.setdefault(key, dict(physical=0.0, negative=0.0, reserved=0.0, unreserved=0.0,
-                unsupported=0.0, executable=0.0, reasons=set(), quant_ids=[]))
+                unsupported=0.0, executable=0.0, reasons=set(), quant_ids=[], quantity_anomalies=[]))
             sku['quant_ids'].append(quant.id)
             reasons = set()
+            reserved = quant.reserved_quantity
+            if not math.isfinite(qty) or not math.isfinite(reserved):
+                b['complete'] = b['weight_complete'] = False
+                reasons.update(('UNKNOWN_PHYSICAL_LOAD', 'UNSUPPORTED_STOCK_CONFIGURATION'))
+                sku['quantity_anomalies'].append(dict(quant_id=quant.id, quantity=repr(qty), reserved_quantity=repr(reserved)))
+                qty = qty if math.isfinite(qty) else 0
+                reserved = reserved if math.isfinite(reserved) else 0
             if qty < 0:
                 reasons.add('NEGATIVE_STOCK')
                 b['complete'] = b['weight_complete'] = False
@@ -89,14 +97,14 @@ class Measurement(models.AbstractModel):
             positive = max(0, qty)
             sku['physical'] += positive
             sku['negative'] += min(0, qty)
-            sku['reserved'] += quant.reserved_quantity
+            sku['reserved'] += reserved
             b['products'][product.id] = b['products'].get(product.id, 0) + positive
             if positive:
                 b['product_ids'].add(product.id)
             profile = pp.get(product.id)
-            if quant.reserved_quantity > 0:
+            if reserved > 0:
                 reasons.add('RESERVED_STOCK_PRESENT')
-            if quant.reserved_quantity < 0 or quant.reserved_quantity > positive:
+            if reserved < 0 or reserved > positive:
                 reasons.add('UNSUPPORTED_STOCK_CONFIGURATION')
                 b['complete'] = b['weight_complete'] = False
             if product.tracking or quant.lot_id:
@@ -129,7 +137,7 @@ class Measurement(models.AbstractModel):
             if reasons:
                 # Reservations affect their actual quantity; tracked/owned/packaged or
                 # unmeasured quants affect the entire quant. Their union is counted once.
-                sku['unsupported'] += positive if reasons - {'RESERVED_STOCK_PRESENT'} else min(positive, max(0, quant.reserved_quantity))
+                sku['unsupported'] += positive if reasons - {'RESERVED_STOCK_PRESENT'} else min(positive, max(0, reserved))
             sku['reasons'].update(reasons)
             for code in reasons:
                 issue(code, product.id, loc.id)

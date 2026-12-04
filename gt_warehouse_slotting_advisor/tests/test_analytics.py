@@ -170,6 +170,8 @@ class TestAnalytics(SlottingFixture):
         other = self.env['product.product'].create({'name': 'No observed history', 'is_storable': True})
         self.stock(product=other)
         self.pick(bins=[self.bin, self.destination], quantities=[5, 5])
+        self.product.active = False
+        other.active = False
         self.execute(run)
         rows = run.velocity_ids.filtered(lambda v: v.product_id == self.product)
         self.assertEqual(set(rows.mapped('abc')), {'a'})
@@ -600,6 +602,19 @@ class TestAnalytics(SlottingFixture):
         run.action_run()
         self.assertEqual(run.state, 'failed')
         self.assertFalse(run.summary_ids)
+
+    def test_nonfinite_physical_quantity_blocks_capacity(self):
+        run = self.request()
+        self.physical_profile()
+        self.storage()
+        self.stock(qty=10)
+        quant = self.env['stock.quant'].search([('product_id', '=', self.product.id), ('location_id', '=', self.bin.id)])
+        quant.write({'quantity': float('nan')})
+        self.execute(run)
+        row = run.occupancy_ids.filtered(lambda r: r.location_id == self.bin)
+        self.assertFalse(row.complete)
+        self.assertIsNone(row.measurements['remaining_weight'])
+        self.assertTrue(run.exception_ids.filtered(lambda e: e.code == 'UNKNOWN_PHYSICAL_LOAD'))
 
     @mute_logger('odoo.addons.gt_warehouse_slotting_advisor.models.analytics')
     def test_standard_inventory_permission_required_and_viewer_scope(self):
