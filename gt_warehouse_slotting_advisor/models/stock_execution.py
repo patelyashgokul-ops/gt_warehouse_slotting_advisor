@@ -59,6 +59,71 @@ class StockFence(models.AbstractModel):
             ORDER BY w.id''', [list(set(location_ids))])
         self._lock([row[0] for row in self.env.cr.fetchall()])
 
+    def _configuration(self):
+        # Rare shared configuration changes may affect several warehouses.
+        # Serialize them in the same global warehouse order as stock changes.
+        self.env.cr.execute('SELECT DISTINCT warehouse_id FROM gt_slotting_location_profile ORDER BY warehouse_id')
+        self._lock([row[0] for row in self.env.cr.fetchall()])
+
+
+class ConfigurationFence(models.AbstractModel):
+    _inherit = 'gt.slotting.configuration'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        self._authorize()
+        self.env['gt.slotting.stock.fence']._configuration()
+        return super().create(vals_list)
+
+    def write(self, vals):
+        self._authorize()
+        self.env['gt.slotting.stock.fence']._configuration()
+        return super().write(vals)
+
+    def unlink(self):
+        self._authorize()
+        self.env['gt.slotting.stock.fence']._configuration()
+        return super().unlink()
+
+
+class LocationFence(models.Model):
+    _inherit = 'stock.location'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        self.env['gt.slotting.stock.fence']._locations([v['location_id'] for v in vals_list if v.get('location_id')])
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if {'active','usage','location_id','company_id','storage_category_id'} & vals.keys():
+            self.env['gt.slotting.stock.fence']._locations(self.ids + ([vals['location_id']] if vals.get('location_id') else []))
+        return super().write(vals)
+
+    def unlink(self):
+        self.env['gt.slotting.stock.fence']._locations(self.ids)
+        return super().unlink()
+
+
+class ProductFence(models.Model):
+    _inherit = 'product.template'
+
+    def write(self, vals):
+        if {'tracking','is_storable','uom_id','weight','volume','categ_id','active'} & vals.keys():
+            self.env['gt.slotting.stock.fence']._configuration()
+        return super().write(vals)
+
+
+class StorageFence(models.Model):
+    _inherit = 'stock.storage.category'
+
+    def write(self, vals):
+        self.env['gt.slotting.stock.fence']._configuration()
+        return super().write(vals)
+
+    def unlink(self):
+        self.env['gt.slotting.stock.fence']._configuration()
+        return super().unlink()
+
 
 class QuantFence(models.Model):
     _inherit = 'stock.quant'

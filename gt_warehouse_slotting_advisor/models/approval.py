@@ -144,6 +144,7 @@ class RecommendationApproval(models.Model):
             raise AccessError(_('Company or warehouse is outside your authorized scope.'))
 
     def _fence(self):
+        self.env.flush_all()
         self.env['gt.slotting.stock.fence']._lock(self.warehouse_id.ids)
         self.env.invalidate_all()
 
@@ -162,6 +163,14 @@ class RecommendationApproval(models.Model):
                 evidence['reasons'].append('UNSUPPORTED_RELOCATION_CHAIN')
         if self.product_id.tracking or not self.product_id.is_storable:
             evidence['reasons'].append('UNSUPPORTED_PRODUCT')
+        for location in (self.source_id, self.destination_id):
+            if (not location.active or location.usage != 'internal' or location.company_id != self.company_id
+                    or not location.parent_path.startswith(self.warehouse_id.view_location_id.parent_path)
+                    or self.env['stock.location'].with_context(active_test=False).search_count([('location_id','=',location.id)])):
+                evidence['reasons'].append('INVALID_LIVE_LOCATION_SCOPE')
+        policy = self.plan_id.run_id.policy_id
+        if not policy.active or policy.company_id != self.company_id or policy.warehouse_id != self.warehouse_id:
+            evidence['reasons'].append('INVALID_LIVE_POLICY')
         evidence['reasons'] = sorted(set(evidence['reasons']))
         evidence['eligible'] = not evidence['reasons']
         return evidence
@@ -321,7 +330,8 @@ class DecisionWizard(models.TransientModel):
     quantity = fields.Float(related='recommendation_id.quantity', readonly=True)
     source_id = fields.Many2one(related='recommendation_id.source_id', readonly=True)
     destination_id = fields.Many2one(related='recommendation_id.destination_id', readonly=True)
-    net_benefit = fields.Float(related='recommendation_id.net_benefit', readonly=True)
+    currency_id = fields.Many2one(related='recommendation_id.currency_id', readonly=True)
+    net_benefit = fields.Monetary(related='recommendation_id.net_benefit', readonly=True)
     latest_validation = fields.Json(related='recommendation_id.validation_evidence', readonly=True)
 
     def action_apply(self):
