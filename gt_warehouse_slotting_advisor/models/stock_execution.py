@@ -384,7 +384,10 @@ class Picking(models.Model):
 
     def button_validate(self):
         # Inspect quantities before standard draft auto-fill or backorder wizards.
-        for picking in self._slotting_linked():
+        linked = self._slotting_linked()
+        if not linked:
+            return super().button_validate()
+        for picking in linked:
             picking._slotting_integrity()
             rec = picking.sudo().slotting_recommendation_id
             if rec.product_id.uom_id.compare(sum(picking.move_line_ids.mapped('quantity_product_uom')), rec.quantity):
@@ -464,6 +467,8 @@ class Move(models.Model):
 
     def _action_confirm(self, merge=True, merge_into=False, create_proc=True):
         linked = self._slotting_pickings()
+        if not linked:
+            return super()._action_confirm(merge=merge,merge_into=merge_into,create_proc=create_proc)
         with self.env.cr.savepoint(), stock_service():
             linked._slotting_guard()
             result = super()._action_confirm(merge=False if linked else merge, merge_into=merge_into, create_proc=create_proc)
@@ -472,6 +477,9 @@ class Move(models.Model):
 
     def _action_assign(self, force_qty=False):
         linked = self._slotting_pickings()
+        if not linked:
+            self.env['gt.slotting.stock.fence']._locations((self.location_id | self.location_dest_id).ids)
+            return super()._action_assign(force_qty=force_qty)
         with self.env.cr.savepoint(), stock_service():
             self.env['gt.slotting.stock.fence']._locations((self.location_id | self.location_dest_id).ids)
             linked._slotting_guard()
@@ -488,6 +496,13 @@ class Move(models.Model):
 
     def _action_done(self, cancel_backorder=False):
         linked = self._slotting_pickings()
+        if not linked:
+            # Preserve native recomputation/backorder order. A flushing savepoint
+            # here can change an unrelated picking's stored scheduled date while
+            # its completed and backordered moves are still being separated.
+            # Ordinary stock still participates in the same transaction fence.
+            self.env['gt.slotting.stock.fence']._locations((self.location_id | self.location_dest_id).ids)
+            return super()._action_done(cancel_backorder=cancel_backorder)
         with self.env.cr.savepoint(), stock_service():
             self.env['gt.slotting.stock.fence']._locations((self.location_id | self.location_dest_id).ids)
             linked._slotting_guard(final=True)
