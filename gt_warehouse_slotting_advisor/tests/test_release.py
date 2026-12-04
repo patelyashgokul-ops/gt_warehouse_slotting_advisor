@@ -10,7 +10,7 @@ from .test_analytics import TestAnalytics
 _logger = logging.getLogger(__name__)
 
 
-@tagged('post_install', '-at_install', '-standard', 'slotting_release_benchmark')
+@tagged('post_install', '-at_install', '-standard', 'slotting_benchmark', 'slotting_release_benchmark')
 class TestReleaseBenchmark(SlottingFixture):
     request = TestAnalytics.request
 
