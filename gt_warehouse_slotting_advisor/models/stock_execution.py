@@ -254,7 +254,11 @@ class Move(models.Model):
         parents = self.env['stock.picking'].browse([v['picking_id'] for v in vals_list if v.get('picking_id')])._slotting_linked()
         if parents and not _SERVICE.get():
             raise AccessError(_('Unrelated moves cannot be added to an advisor transfer.'))
-        return super().create(vals_list)
+        with self.env.cr.savepoint():
+            result = super().create(vals_list)
+            if not _SERVICE.get():
+                result._slotting_pickings()._slotting_integrity()
+            return result
 
     def write(self, values):
         linked = self._slotting_pickings()
@@ -346,7 +350,7 @@ class MoveLine(models.Model):
         target |= self.env['stock.move'].browse(values.get('move_id'))._slotting_pickings()
         protected = {'move_id', 'picking_id', 'company_id', 'product_id', 'uom_id', 'location_id',
             'location_dest_id', 'lot_id', 'lot_name', 'owner_id', 'package_id', 'result_package_id', 'quant_id'}
-        if (linked or target) and protected & values.keys():
+        if (linked or target) and (protected & values.keys() or 'state' in values and not _SERVICE.get()):
             raise AccessError(_('Advisor line identity, ownership and locations cannot be modified.'))
         if linked and any(p.state in ('done', 'cancel') for p in linked) and {'quantity', 'picked'} & values.keys():
             raise AccessError(_('Completed relocation quantities cannot be edited.'))
@@ -354,6 +358,11 @@ class MoveLine(models.Model):
             result = super().write(values)
             linked._slotting_integrity()
             return result
+
+    def copy(self, default=None):
+        if self._slotting_pickings():
+            raise AccessError(_('Advisor move lines cannot be duplicated.'))
+        return super().copy(default)
 
     def unlink(self):
         linked = self._slotting_pickings()

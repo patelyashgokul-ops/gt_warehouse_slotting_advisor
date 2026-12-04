@@ -160,7 +160,7 @@ class RecommendationApproval(models.Model):
                 evidence['reasons'].append('SOURCE_ALREADY_COMMITTED')
             if other.source_id == self.destination_id or other.destination_id == self.source_id:
                 evidence['reasons'].append('UNSUPPORTED_RELOCATION_CHAIN')
-        if self.product_id.tracking != 'none' or not self.product_id.is_storable:
+        if self.product_id.tracking or not self.product_id.is_storable:
             evidence['reasons'].append('UNSUPPORTED_PRODUCT')
         evidence['reasons'] = sorted(set(evidence['reasons']))
         evidence['eligible'] = not evidence['reasons']

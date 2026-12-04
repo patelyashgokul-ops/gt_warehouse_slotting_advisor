@@ -173,6 +173,7 @@ class Run(models.Model):
                            'finished_at': fields.Datetime.now(), 'duration': timer.monotonic() - start})
         else:
             super().write({'state': 'completed', 'finished_at': fields.Datetime.now(), 'duration': timer.monotonic() - start})
+            self.env['gt.slotting.audit']._emit(self, 'ANALYSIS_GENERATED')
         return True
 
     def _locations(self):
