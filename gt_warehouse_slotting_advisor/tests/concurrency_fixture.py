@@ -12,6 +12,7 @@ def build_case(env, case):
     warehouse = local['stock.warehouse'].search([('company_id','=',company.id)],limit=1)
     if not warehouse:
         warehouse=local['stock.warehouse'].create(dict(name='P4 warehouse',code='P4',company_id=company.id))
+    warehouse.int_type_id.active=True
     users=local['res.users'].create([dict(name='Concurrent manager '+str(i),login=token+str(i),
         company_id=company.id,company_ids=[(6,0,[company.id])],slotting_warehouse_ids=[(6,0,[warehouse.id])],
         group_ids=[(6,0,[env.ref('base.group_user').id,env.ref('stock.group_stock_manager').id,

@@ -3,6 +3,7 @@ import json
 import logging
 import platform
 import time
+from unittest.mock import patch
 
 from odoo.tests import tagged
 from .test_configuration import SlottingFixture
@@ -89,3 +90,35 @@ class TestBenchmark(SlottingFixture):
             blocked=plan.blocked_count, planning_seconds=time.monotonic()-start,
             planning_queries=self.cr.sql_log_count-before_count,
             limitation='1000/100/10000 measured; full 10000/1000/100000 remains untested')))
+        self.users['manager'].write({'group_ids':[(4,self.env.ref('stock.group_stock_user').id)]})
+        rec=plan.recommendation_ids.filtered(lambda r:r.state=='recommended')[:1].with_user(self.users['manager'])
+        commitment_times=[]
+        commitment_model=type(self.env['gt.slotting.commitment'])
+        acquire=commitment_model._acquire
+        def measured_acquire(model, recommendation, evidence):
+            started=time.monotonic()
+            result=acquire(model,recommendation,evidence)
+            commitment_times.append(time.monotonic()-started)
+            return result
+        with patch.object(commitment_model,'_acquire',measured_acquire):
+            start=time.monotonic()
+            rec.action_approve()
+            approval_seconds=time.monotonic()-start
+        start=time.monotonic()
+        rec.action_create_transfer()
+        draft_seconds=time.monotonic()-start
+        relocation=rec.picking_id
+        relocation.action_confirm()
+        relocation.action_assign()
+        relocation.move_ids.picked=True
+        start=time.monotonic()
+        relocation._slotting_guard(final=True)
+        guard_seconds=time.monotonic()-start
+        start=time.monotonic()
+        relocation.button_validate()
+        execution_seconds=time.monotonic()-start
+        self.assertEqual(rec.workflow_state,'completed')
+        self.assertEqual(rec.actual_quantity,10)
+        _logger.info('PHASE4_BENCHMARK %s',json.dumps(dict(products=1000,configured_bins=100,historical_move_lines=done_lines,
+            approval_seconds=approval_seconds,commitment_seconds=commitment_times[0],draft_seconds=draft_seconds,
+            guard_seconds=guard_seconds,execution_seconds=execution_seconds,actual_quantity=rec.actual_quantity)))
