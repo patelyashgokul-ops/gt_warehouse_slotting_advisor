@@ -425,3 +425,64 @@ class TestApproval(SlottingFixture):
             self.assertEqual(recordset._read_group([('warehouse_id','=',self.warehouse.id)],[],['__count'])[0][0],0)
         self.users['operator'].write({'slotting_warehouse_ids':[Command.clear()]})
         self.rejects(picking.action_confirm)
+
+    def test_P4_T010_T012_revision_and_active_history(self):
+        rec=self.recommendation()
+        original=deepcopy(rec.snapshot)
+        action=rec.plan_id.action_revision()
+        self.assertEqual(rec.workflow_state,'superseded')
+        self.rejects(rec.action_approve)
+        latest=rec.env['gt.slotting.plan'].browse(action['res_id']).recommendation_ids
+        latest.action_approve()
+        latest.plan_id.action_revision()
+        self.assertEqual(latest.workflow_state,'approved')
+        self.assertEqual(latest.commitment_id.state,'active')
+        self.assertEqual(rec.snapshot,original)
+        self.assertEqual(len(rec.audit_ids.filtered(lambda a:a.event_type=='RECOMMENDATION_SUPERSEDED')),1)
+
+    def test_P4_T105_approved_without_transfer_cancellation(self):
+        rec=self.approved()
+        rec.action_cancel('Relocation no longer required')
+        self.assertEqual(rec.workflow_state,'cancelled')
+        self.assertEqual(rec.commitment_id.state,'released')
+        self.assertFalse(rec.picking_id)
+        self.rejects(rec.action_create_transfer)
+
+    def test_usb_cable_100_full_demonstration(self):
+        run=self.setup_plan(alternatives=1)
+        self.stock(qty=-99)
+        self.product.name='USB Cable'
+        self.bin.name='C-05'
+        self.rack.name='Rack-C'
+        rack_location=self.env['stock.location'].create(dict(name='Rack-A',usage='view',
+            location_id=self.warehouse.lot_stock_id.id,company_id=self.company.id))
+        rack=self.location(location_id=rack_location.id,profile_type='rack',max_weight=1000)
+        self.destination.write({'name':'A-02','location_id':rack_location.id})
+        self.Location.search([('location_id','=',self.destination.id)]).write({'rack_id':rack.id,'access_seconds':15})
+        rec=self.generate(run).recommendation_ids.with_user(self.users['manager'])
+        self.assertEqual(rec.quantity,100)
+        original=deepcopy(rec.snapshot)
+        before=(self.qty(self.bin),self.qty(self.destination))
+        rec.action_approve('Reviewed USB Cable full-source relocation')
+        self.assertEqual(before,(self.qty(self.bin),self.qty(self.destination)))
+        rec.action_create_transfer()
+        self.assertEqual(before,(self.qty(self.bin),self.qty(self.destination)))
+        picking=rec.picking_id.with_user(self.users['operator'])
+        picking.action_confirm()
+        picking.action_assign()
+        picking.move_ids.picked=True
+        picking.button_validate()
+        rec.invalidate_recordset()
+        self.assertEqual((self.qty(self.bin),self.qty(self.destination)),(0,100))
+        self.assertEqual(rec.workflow_state,'completed')
+        self.assertEqual(rec.actual_quantity,100)
+        self.assertEqual(rec.commitment_id.state,'fulfilled')
+        self.assertEqual(rec.snapshot,original)
+        self.rejects(lambda:rec.action_cancel('Cannot erase a completed relocation'))
+        self.rejects(lambda:self.env['stock.move.line'].with_context(default_move_id=picking.move_ids.id,
+            default_picking_id=picking.id).create(dict(product_id=self.product.id,uom_id=self.product.uom_id.id,
+                location_id=self.bin.id,location_dest_id=self.destination.id,quantity=1)))
+        _logger.info('PHASE4_USB100 %s',json.dumps(dict(product='USB Cable',source=rec.source_id.complete_name,
+            destination=rec.destination_id.complete_name,quantity=100,source_before=before[0],destination_before=before[1],
+            source_after=self.qty(self.bin),destination_after=self.qty(self.destination),transfer=picking.id,
+            state=picking.state,commitment=rec.commitment_id.state,events=rec.audit_ids.mapped('event_type'))))
