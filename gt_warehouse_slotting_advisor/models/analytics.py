@@ -73,7 +73,8 @@ class Run(models.Model):
         allowed = {'name', 'company_id', 'warehouse_id', 'policy_id', 'date_start', 'date_end', 'analysis_tz', 'working_days'}
         if any(set(v) - allowed for v in vals_list):
             raise AccessError(_('Analysis output and state are maintained by the analysis service.'))
-        records = super().create(vals_list)
+        clean = self.with_context({k: v for k, v in self.env.context.items() if not k.startswith('default_')})
+        records = super(Run, clean).create([dict(v, state='draft', requested_by=self.env.user.id) for v in vals_list])
         records._authorize()
         records._validate_request()
         return records
@@ -288,7 +289,8 @@ class Snapshot(models.AbstractModel):
         if run.state != 'running':
             raise ValidationError(_('Snapshots require a running analysis.'))
         for offset in range(0, len(rows), 500):
-            super(Snapshot, self).create([dict(row, run_id=run.id) for row in rows[offset:offset + 500]])
+            clean = self.with_context({k: v for k, v in self.env.context.items() if not k.startswith('default_')})
+            super(Snapshot, clean).create([dict(row, run_id=run.id) for row in rows[offset:offset + 500]])
 
 
 class Velocity(models.Model):

@@ -36,7 +36,9 @@ class Measurement(models.AbstractModel):
         """Authorized live measurement, never a reservation. Does not write snapshots."""
         run = self.env['gt.slotting.run'].browse(run_id)
         self._scope(run)
-        return self._measure(run, run._locations())
+        result = self._measure(run, run._locations())
+        result['skus'] = {'%s:%s' % key: value for key, value in result['skus'].items()}
+        return result
 
     def _measure(self, run, locations):
         self._scope(run)
@@ -217,7 +219,7 @@ class Measurement(models.AbstractModel):
         live = self.live_occupancy(run_id)
         if source_id not in live['bins']:
             return dict(eligible=False, reasons=['WAREHOUSE_SCOPE_MISMATCH'], executable=0)
-        sku = live['skus'].get((product_id, source_id))
+        sku = live['skus'].get('%s:%s' % (product_id, source_id))
         if not sku:
             return dict(eligible=False, reasons=['UNSUPPORTED_STOCK_CONFIGURATION'], executable=0)
         return dict(sku, eligible=sku['executable'] > 0)
@@ -233,7 +235,6 @@ class Measurement(models.AbstractModel):
         live = self._measure(run, run._locations())
         product = self.env['product.product'].with_context(active_test=False).browse(product_id)
         product.check_access('read')
-        source, destination = self.env['stock.location'].with_context(active_test=False).browse([source_id, destination_id]), None
         # Browse each explicitly, including identical-source requests.
         source = self.env['stock.location'].with_context(active_test=False).browse(source_id)
         destination = self.env['stock.location'].with_context(active_test=False).browse(destination_id)
