@@ -37,6 +37,8 @@ class Obligations(models.AbstractModel):
         self.env.cr.execute('SELECT count(*) FROM stock_move_line WHERE move_id=ANY(%s)', [moves.ids])
         if len(lines) != self.env.cr.fetchone()[0]:
             raise AccessError(_('Pending move-line access is incomplete.'))
+        # A hidden parent destination cannot silently disappear from the hierarchy map.
+        (moves.location_dest_id | lines.location_dest_id | moves.location_id | lines.location_id).check_access('read')
         by_move = {}
         for line in lines:
             by_move.setdefault(line.move_id.id, []).append(line)
