@@ -317,6 +317,14 @@ class TestAnalytics(SlottingFixture):
         self.assertIn('STORAGE_CATEGORY_RESTRICTION', check()['reasons'])
         standard.write({'allow_new_product': 'mixed', 'product_capacity_ids': [(0, 0, {'product_id': self.product.id, 'quantity': 5})]})
         self.assertIn('STORAGE_CATEGORY_RESTRICTION', check()['reasons'])
+        self.product.weight = 2
+        standard.write({'max_weight': 30, 'capacity_ids': [(5, 0, 0)]})
+        pending = self.pick(bins=[self.env.ref('stock.stock_location_suppliers')], quantities=[10],
+            destination=self.destination, operation=self.warehouse.in_type_id, state='assigned')
+        forged = service.with_context(exclude_sml_ids=set(pending.move_line_ids.ids)).validate_placement(
+            run.id, self.product.id, 10, self.bin.id, self.destination.id)
+        self.assertIn('STORAGE_CATEGORY_RESTRICTION', forged['reasons'])
+        pending.action_cancel()
         self.destination.storage_category_id = False
         self.stock(product=other, location=self.destination, qty=-1)
         projected = service.validate_placements(run.id, [dict(product_id=self.product.id, quantity=10,

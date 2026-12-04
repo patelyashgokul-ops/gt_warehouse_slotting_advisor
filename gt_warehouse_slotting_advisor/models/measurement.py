@@ -361,8 +361,10 @@ class Measurement(models.AbstractModel):
         if category:
             restrictions.append('standard_storage_category:%s' % category.id)
             # Supported native API also applies live standard inbound/forecast restrictions.
-            if not destination._check_can_be_used(product, quantity=quantity,
-                                                  location_qty=occupied.get(product_id, 0)):
+            # Native exclusion context is for trusted transfer internals, not public
+            # capacity planning. A caller must not hide inbound obligations with it.
+            if not destination.with_context(exclude_sml_ids=set())._check_can_be_used(
+                    product, quantity=quantity, location_qty=occupied.get(product_id, 0)):
                 reasons.add('STORAGE_CATEGORY_RESTRICTION')
             cat_weight = self.env['product.template']._get_weight_uom_id_from_ir_config_parameter()._compute_quantity(category.max_weight, self.env.ref('uom.product_uom_kgm'), round=False)
             if weight is None or b['occupied_weight'] + weight + extra_weight > cat_weight + 1e-9:
