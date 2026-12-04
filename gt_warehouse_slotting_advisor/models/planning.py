@@ -45,8 +45,13 @@ class Protected(models.AbstractModel):
         if run.state != 'completed':
             raise ValidationError(_('Planning requires a completed analysis.'))
         clean = self.with_context({k: v for k, v in self.env.context.items() if not k.startswith('default_')})
-        return super(Protected, clean).create([dict(v, company_id=run.company_id.id,
+        records = super(Protected, clean).create([dict(v, company_id=run.company_id.id,
             warehouse_id=run.warehouse_id.id, calculation_version=VERSION) for v in values])
+        if self._name in ('gt.slotting.plan', 'gt.slotting.recommendation'):
+            for record in records:
+                self.env['gt.slotting.audit']._emit(record, 'PLAN_GENERATED' if self._name == 'gt.slotting.plan'
+                    else 'RECOMMENDATION_GENERATED')
+        return records
 
 
 class Plan(models.Model):
@@ -320,7 +325,7 @@ class Plan(models.Model):
             snapshot=dict(policy=policy, currency=dict(id=currency.id, name=currency.name, rounding=currency.rounding),
                 analysis=dict(id=run.id, start=str(run.date_start), end=str(run.date_end), working_days=run.working_days,
                               original_policy=run.configuration), stock_snapshot_at=str(fields.Datetime.now()),
-                pending=obligations, simulated=chosen, approved_commitments='None in Phase 3',
+                pending=obligations, simulated=chosen, approved_commitments='Included in pending by stable commitment identity',
                 source_order=[list(r['key']) for r in rows], final_replay_passed=True))])
         rec_values = []
         for i, row in enumerate(rows, 1):
@@ -478,15 +483,22 @@ class Recommendation(models.Model):
             rec.projected_rack_load = max([r['projected_weight'] for r in selected.get('racks', [])], default=0)
             rec.candidate_count = len(data.get('candidates', []))
 
-    def _revalidate_live(self):
-        """Phase 4 entry point: read-only fresh advisory check; no lock/approval guarantee."""
+    def _revalidate_live(self, picking=None):
+        """Private live check; workflow service acquires its fence before calling."""
         self.ensure_one()
         self.check_access('read')
         run = self.plan_id.run_id
         run._authorize()
         measurement = self.env['gt.slotting.measurement']
         live = measurement._measure(run, run._locations())
-        obligations = self.env['gt.slotting.obligations']._collect(run)
+        if picking:
+            # Only exact, verified linked lines can explain our own reservations.
+            picking._slotting_integrity()
+            sku = live['skus'].get((self.product_id.id, self.source_id.id), {})
+            own = sum(picking.move_line_ids.filtered(lambda l: l.state not in ('done', 'cancel')).mapped('quantity_product_uom'))
+            if self.product_id.uom_id.compare(sku.get('reserved', 0), own) == 0:
+                sku['reasons'] = [r for r in sku.get('reasons', []) if r != 'RESERVED_STOCK_PRESENT']
+        obligations = self.env['gt.slotting.obligations']._collect(run, exclude_recommendation=self)
         products = {self.product_id.id} | {o['product_id'] for o in obligations}
         profiles = {p.product_id.id: p for p in self.env['gt.slotting.product.profile'].search([
             ('company_id', '=', self.company_id.id), ('product_id', 'in', list(products))])}

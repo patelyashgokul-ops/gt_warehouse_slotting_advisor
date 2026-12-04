@@ -13,10 +13,15 @@ class Obligations(models.AbstractModel):
     _description = 'Pending capacity obligations (no reservations)'
 
     def _approved_commitments(self, run):
-        # Phase 4 integration hook. There is no genuine approval in Phase 3.
-        return []
+        commitments = self.env['gt.slotting.commitment'].search([
+            ('company_id', '=', run.company_id.id), ('warehouse_id', '=', run.warehouse_id.id),
+            ('state', 'in', ['active', 'linked'])])
+        return [dict(key='commitment:%s' % c.id, kind='approved', commitment_id=c.id,
+            recommendation_id=c.recommendation_id.id, product_id=c.product_id.id,
+            quantity=c.quantity, source_id=c.source_id.id, destination_id=c.destination_id.id,
+            picking_id=c.picking_id.id) for c in commitments]
 
-    def _collect(self, run):
+    def _collect(self, run, exclude_recommendation=None):
         run._authorize()
         root = run.warehouse_id.view_location_id
         moves = self.env['stock.move'].search([
@@ -64,7 +69,14 @@ class Obligations(models.AbstractModel):
                 result.append(dict(key='move:%s:residual' % move.id, kind='pending', move_id=move.id,
                     product_id=move.product_id.id, quantity=residual, source_id=move.location_id.id,
                     destination_id=move.location_dest_id.id, unsupported=False))
-        return deduplicate(result + self._approved_commitments(run))
+        commitments = self._approved_commitments(run)
+        # A genuine linked active commitment owns its entire movement obligation.
+        # Stable foreign keys, never origin/name matching; demand is integrity-protected.
+        linked = {c['picking_id'] for c in commitments if c.get('picking_id')}
+        excluded_moves = set(moves.filtered(lambda m: m.picking_id.id in linked).ids)
+        if exclude_recommendation:
+            commitments = [c for c in commitments if c['recommendation_id'] != exclude_recommendation.id]
+        return deduplicate([o for o in result if o['move_id'] not in excluded_moves] + commitments)
 
 
 class Ledger:
