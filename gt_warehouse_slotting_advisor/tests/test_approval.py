@@ -134,6 +134,13 @@ class TestApproval(SlottingFixture):
 
     def test_P4_T030_T076_creation_failure_atomic(self):
         rec = self.approved()
+        with self.cr.savepoint() as savepoint:
+            self.stock(location=self.destination,qty=60)
+            self.rejects(rec.action_create_transfer)
+            self.assertEqual(rec.workflow_state,'approved')
+            self.assertFalse(rec.picking_id)
+            self.assertEqual(rec.commitment_id.state,'active')
+            savepoint.rollback()
         model = type(self.env['stock.picking'])
         with patch.object(model,'create',side_effect=ValidationError('Injected create failure')):
             self.rejects(rec.action_create_transfer)

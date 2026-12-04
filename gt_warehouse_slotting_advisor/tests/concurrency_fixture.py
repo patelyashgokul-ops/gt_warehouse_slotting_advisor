@@ -27,7 +27,8 @@ def build_case(env, case):
         is_source=loc in sources
         local['gt.slotting.location.profile'].create(dict(company_id=company.id,warehouse_id=warehouse.id,location_id=loc.id,
             rack_id=rack_profiles[0 if is_source else 1].id,length=1,width=1,height=1,volume=1,
-            max_weight=1000 if is_source else 100,accessibility='normal' if is_source else 'easy',
+            max_weight=1000 if is_source else 200 if case in ('source','mixing') else 100,
+            mixing_policy='mixed' if case=='destination' else 'single',accessibility='normal' if is_source else 'easy',
             access_seconds=35 if is_source else 10,destination_eligible=not is_source))
     products=local['product.product'].create([dict(name='P4 SKU '+str(i),company_id=company.id,is_storable=True) for i in range(2)])
     local['gt.slotting.product.profile'].create([dict(company_id=company.id,product_id=p.id,length=.1,width=.1,height=.1,

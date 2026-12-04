@@ -112,6 +112,14 @@ class TestSlottingConcurrency(BaseCase):
             self.assertLessEqual(sum(active.mapped('weight')),100)
             if case!='same':
                 self.assertEqual(sorted(r['outcome'] for r in result),['blocked','success'])
+                reason=next(r['reason'] for r in result if r['outcome']=='blocked')
+                expected={'source':'SOURCE_ALREADY_COMMITTED','destination':'BIN_OVER_CAPACITY',
+                    'rack':'RACK_OVER_CAPACITY','mixing':'MIXING_RESTRICTION'}[case]
+                self.assertIn(expected,reason)
+                if case=='source':
+                    self.assertNotIn('BIN_OVER_CAPACITY',reason)
+                if case=='destination':
+                    self.assertNotIn('MIXING_RESTRICTION',reason)
             self.assertEqual(env['gt.slotting.audit'].search_count([('warehouse_id','=',data['warehouse']),('event_type','=','RECOMMENDATION_APPROVED')]),1)
         self.assertGreaterEqual(sum(r['retries'] for r in result),1)
         _logger.info('PHASE4_CONCURRENCY %s',json.dumps(dict(case=case,results=result,active_commitments=1)))
@@ -127,6 +135,9 @@ class TestSlottingConcurrency(BaseCase):
 
     def test_P4_T058_shared_rack(self):
         self.run_approval_case('rack')
+
+    def test_P4_T049_committed_mixing(self):
+        self.run_approval_case('mixing')
 
     def test_P4_T059_T063_duplicate_transfer(self):
         data=self.fixture('transfer')
