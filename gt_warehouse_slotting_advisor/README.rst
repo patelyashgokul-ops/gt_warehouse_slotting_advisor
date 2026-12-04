@@ -143,7 +143,7 @@ relocation completes. Phase 4 evidence and the Phase 5 interface contract are un
 .test/warehouse_slotting_advisor/phase_04/. Publication: NOT READY TO PUBLISH.
 
 Phase 5 management and automation layer
---------------------------------------
+---------------------------------------
 Version 20.0.5.0.0 extends those earlier checkpoints with a native OWL dashboard,
 authorized server-side aggregates, historical physical/projected capacity reports,
 execution and financial review lists, event graph/pivot views, native export,
