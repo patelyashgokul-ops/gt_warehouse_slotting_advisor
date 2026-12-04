@@ -79,6 +79,8 @@ class Run(models.Model):
         records = super(Run, clean).create([dict(v, state='draft', requested_by=self.env.user.id) for v in vals_list])
         records._authorize()
         records._validate_request()
+        for record in records.filtered(lambda r: r.name == 'New analysis'):
+            super(Run, record).write({'name': 'WSA/%06d' % record.id})
         return records
 
     def write(self, vals):
@@ -126,6 +128,24 @@ class Run(models.Model):
         if any(r.state != 'draft' for r in self):
             raise ValidationError(_('Only draft runs can be cancelled.'))
         return super().write({'state': 'cancelled'})
+
+    def _open_results(self, model, title):
+        self.ensure_one()
+        self.check_access('read')
+        return dict(type='ir.actions.act_window', name=title, res_model=model,
+                    view_mode='list,form', domain=[('run_id', '=', self.id)])
+
+    def action_open_velocity(self):
+        return self._open_results('gt.slotting.product.summary', _('Warehouse Product Velocity'))
+
+    def action_open_occupancy(self):
+        return self._open_results('gt.slotting.occupancy.line', _('Bin Occupancy'))
+
+    def action_open_racks(self):
+        return self._open_results('gt.slotting.rack.line', _('Rack Capacity'))
+
+    def action_open_exceptions(self):
+        return self._open_results('gt.slotting.exception', _('Data Quality Exceptions'))
 
     def action_run(self):
         self.ensure_one()
