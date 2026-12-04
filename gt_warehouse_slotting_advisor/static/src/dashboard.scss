@@ -16,3 +16,13 @@
     @media(max-width:900px) {.wsa_columns {grid-template-columns:1fr;}}
     @media(max-width:500px) {.wsa_chartrow {grid-template-columns:80px 1fr 90px;} .wsa_panel{padding:14px;} }
 }
+
+.o_slotting_comparison_chart {
+    padding: 18px; margin-bottom: 20px; border: 1px solid #dce3ed; border-radius: 10px; color: #172a46;
+    h3 {font-size: 18px;}
+    .wsa_effort_row {display: grid; grid-template-columns: 85px minmax(80px, 1fr) minmax(130px, 220px); gap: 12px; align-items: center; margin: 14px 0;}
+    .wsa_effort_track {background: #edf1f8; border-radius: 5px; height: 14px; overflow: hidden;
+        span {display: block; height: 100%; background: #315fc4;}}
+    p {font-size: 13px; color: #526278;}
+    @media(max-width: 500px) {.wsa_effort_row {grid-template-columns: 1fr;} }
+}

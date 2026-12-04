@@ -1,4 +1,6 @@
 """Fixed-cohort, baseline-demand-weighted estimated effort comparisons."""
+from markupsafe import Markup
+
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
@@ -46,6 +48,23 @@ class Comparison(models.Model):
     daily_effort_improvement = fields.Float(aggregator=False)
     normalized_daily_seconds_saved = fields.Float(aggregator=False)
     normalized_improvement = fields.Float(aggregator=False)
+    effort_chart = fields.Html(compute='_compute_effort_chart', string='Estimated access effort comparison')
+
+    @api.depends('baseline_seconds_per_pick', 'followup_seconds_per_pick')
+    def _compute_effort_chart(self):
+        for comparison in self:
+            values = (comparison.baseline_seconds_per_pick, comparison.followup_seconds_per_pick)
+            maximum = max(values) or 1
+            rows = []
+            for label, value in zip((_('Baseline'), _('Follow-up')), values):
+                rows.append(Markup(
+                    '<div class="wsa_effort_row"><strong>%s</strong>'
+                    '<div class="wsa_effort_track"><span style="width:%.4f%%"></span></div>'
+                    '<span>%.2f %s</span></div>') % (label, 100 * value / maximum, value, _('seconds per physical pick')))
+            comparison.effort_chart = Markup(
+                '<div class="o_slotting_comparison_chart"><h3>%s</h3>%s<p>%s</p></div>') % (
+                    _('Estimated access seconds per physical pick'), Markup('').join(rows),
+                    _('Each window uses its observed event mix. The normalized improvement below fixes baseline product demand. Configured access times are estimates, not measured picking durations.'))
 
     @api.model
     def _prepare(self, baseline, followup, recommendations):
