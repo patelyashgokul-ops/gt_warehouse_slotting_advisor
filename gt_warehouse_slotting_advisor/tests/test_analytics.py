@@ -345,8 +345,12 @@ class TestAnalytics(SlottingFixture):
         quant = self.env['stock.quant'].search([('product_id', '=', self.product.id), ('location_id', '=', self.bin.id)])
         quant.with_context(inventory_mode=True).write({'inventory_quantity': 150})
         quant.action_apply_inventory()
-        scrap = self.env['stock.scrap'].create({'product_id': self.product.id, 'scrap_qty': 1, 'location_id': self.bin.id})
-        scrap.action_validate()
+        scrap = self.env['stock.move'].create(dict(product_id=self.product.id, product_uom_qty=1,
+            uom_id=self.product.uom_id.id, location_id=self.bin.id,
+            location_dest_id=self.env.ref('stock.stock_location_scrapped').id))
+        scrap._action_confirm()
+        scrap.quantity = 1
+        scrap.action_scrap()
         self.execute(run)
         self.assertEqual(run.total_events, 1)
         self.assertEqual(run.summary_ids.quantity, 5)
@@ -457,3 +461,22 @@ class TestAnalytics(SlottingFixture):
         self.assertEqual(new.state, 'draft')
         self.assertEqual(new.total_events, 0)
         self.assertEqual(new.requested_by, self.users['planner'])
+
+    def test_T285_database_backed_concurrency(self):
+        run = self.request()
+        with self.registry.cursor() as holder:
+            holder.execute('SELECT pg_try_advisory_xact_lock(%s, %s)', [5402, run.policy_id.id])
+            self.assertTrue(holder.fetchone()[0])
+            self.rejects(lambda: run.action_run())
+            self.assertEqual(run.state, 'draft')
+        self.execute(run)
+
+    @mute_logger('odoo.addons.gt_warehouse_slotting_advisor.models.analytics')
+    def test_standard_inventory_permission_required_and_viewer_scope(self):
+        run = self.request()
+        self.assertFalse(self.env['gt.slotting.run'].with_user(self.users['viewer']).search([('id', '=', run.id)]))
+        self.users['planner'].write({'group_ids': [(3, self.env.ref('stock.group_stock_user').id)]})
+        run.action_run()
+        self.assertEqual(run.state, 'failed')
+        self.assertFalse(run.occupancy_ids)
+        self.rejects(lambda: run.with_user(self.users['unauthorized']).action_run())

@@ -1,0 +1,74 @@
+"""Opt-in real ORM benchmark; never activated by a scheduler."""
+import json
+import logging
+import platform
+import time
+
+from odoo.tests import tagged
+from .test_configuration import SlottingFixture
+from . import test_analytics
+
+_logger = logging.getLogger(__name__)
+
+
+@tagged('post_install', '-at_install', '-standard', 'slotting_benchmark', '-slotting_phase1')
+class TestBenchmark(SlottingFixture):
+    request = test_analytics.TestAnalytics.request
+    stock = test_analytics.TestAnalytics.stock
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.users['planner'].write({'group_ids': [(4, cls.env.ref('stock.group_stock_user').id)]})
+
+    def test_batch_1000_products_100_bins_10000_done_lines(self):
+        setup_start = time.monotonic()
+        run = self.request()
+        locations = self.env['stock.location'].create([dict(name='Benchmark bin %04d' % i,
+            usage='internal', company_id=self.company.id, location_id=self.rack.id) for i in range(100)])
+        products = self.env['product.product'].create([dict(name='Benchmark SKU %05d' % i, is_storable=True) for i in range(1000)])
+        self.Product.create([dict(company_id=self.company.id, product_id=p.id, length=0.1, width=0.1,
+            height=0.1, weight=1, volume=0.001, measurement_source='Benchmark controlled measurement',
+            reviewed_date='2026-11-01', storage_requirement='ordinary', storage_eligible=True) for p in products])
+        rack = self.Location.create(dict(company_id=self.company.id, warehouse_id=self.warehouse.id,
+            location_id=self.rack.id, profile_type='rack', max_weight=100000))
+        self.Location.create([dict(company_id=self.company.id, warehouse_id=self.warehouse.id,
+            location_id=loc.id, rack_id=rack.id, length=10, width=10, height=10,
+            volume=1000, max_weight=10000, access_seconds=10, accessibility='easy', destination_eligible=True) for loc in locations])
+        run.write({'source_bin_ids': [(6, 0, locations.ids)]})
+        mapping = {p.id: locations[i % len(locations)] for i, p in enumerate(products)}
+        for product in products:
+            self.stock(product=product, location=mapping[product.id], qty=20)
+        customer = self.env.ref('stock.stock_location_customers')
+        picking = self.env['stock.picking'].create(dict(picking_type_id=self.warehouse.out_type_id.id,
+            location_id=self.warehouse.lot_stock_id.id, location_dest_id=customer.id))
+        moves = self.env['stock.move'].create([dict(product_id=p.id, product_uom_qty=10,
+            uom_id=p.uom_id.id, picking_id=picking.id, location_id=mapping[p.id].id,
+            location_dest_id=customer.id) for p in products])
+        picking.action_confirm()
+        moves.move_line_ids.unlink()
+        for offset in range(0, len(moves), 100):
+            self.env['stock.move.line'].create([dict(move_id=m.id, picking_id=picking.id,
+                product_id=m.product_id.id, uom_id=m.uom_id.id, quantity=1, picked=True,
+                location_id=m.location_id.id, location_dest_id=customer.id) for m in moves[offset:offset + 100] for _ in range(10)])
+        picking.button_validate()
+        self.assertEqual(picking.state, 'done')
+        picking.date_done = '2026-11-15 12:00:00'
+        done_lines = self.env['stock.move.line'].search_count([('picking_id', '=', picking.id), ('state', '=', 'done')])
+        setup_seconds = time.monotonic() - setup_start
+        self.env.flush_all()
+        self.env.invalidate_all()
+        before_count = self.cr.sql_log_count
+        start = time.monotonic()
+        run.action_run()
+        elapsed = time.monotonic() - start
+        queries = self.cr.sql_log_count - before_count
+        self.assertEqual(run.state, 'completed', run.failure_summary)
+        self.assertEqual(run.total_products, 1000)
+        self.assertEqual(run.total_events, 1000)
+        self.assertEqual(sum(run.velocity_ids.mapped('quantity')), 10000)
+        _logger.info('SLOTTING_BENCHMARK %s', json.dumps(dict(products=1000, configured_bins=100,
+            analyzed_internal_locations=run.total_bins, completed_move_lines=done_lines, events=run.total_events,
+            setup_seconds=round(setup_seconds, 3), analysis_seconds=round(elapsed, 3), analysis_queries=queries,
+            python=platform.python_version(), platform=platform.platform(),
+            limitation='Single analyzed warehouse; full 10000/1000/100000 multi-company benchmark remains Phase 6')))
