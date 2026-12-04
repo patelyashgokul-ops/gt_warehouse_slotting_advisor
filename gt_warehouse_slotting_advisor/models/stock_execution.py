@@ -136,6 +136,50 @@ class StorageFence(models.Model):
         return super().unlink()
 
 
+class StorageCapacityFence(models.Model):
+    _inherit = 'stock.storage.category.capacity'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        self.env['gt.slotting.stock.fence']._configuration()
+        return super().create(vals_list)
+
+    def write(self, vals):
+        self.env['gt.slotting.stock.fence']._configuration()
+        return super().write(vals)
+
+    def unlink(self):
+        self.env['gt.slotting.stock.fence']._configuration()
+        return super().unlink()
+
+
+class UomFence(models.Model):
+    _inherit = 'uom.uom'
+
+    def write(self, vals):
+        if {'rounding','relative_uom_id','relative_factor','active'} & vals.keys():
+            self.env['gt.slotting.stock.fence']._configuration()
+        return super().write(vals)
+
+
+class ProductCategoryFence(models.Model):
+    _inherit = 'product.category'
+
+    def write(self, vals):
+        if {'parent_id','name'} & vals.keys():
+            self.env['gt.slotting.stock.fence']._configuration()
+        return super().write(vals)
+
+
+class PickingTypeFence(models.Model):
+    _inherit = 'stock.picking.type'
+
+    def write(self, vals):
+        if {'active','code','company_id','warehouse_id','reservation_method'} & vals.keys():
+            self.env['gt.slotting.stock.fence']._lock(self.warehouse_id.ids + ([vals['warehouse_id']] if vals.get('warehouse_id') else []))
+        return super().write(vals)
+
+
 class QuantFence(models.Model):
     _inherit = 'stock.quant'
 
@@ -453,7 +497,7 @@ class MoveLine(models.Model):
         target |= self.env['stock.move'].browse(values.get('move_id'))._slotting_pickings()
         protected = {'move_id', 'picking_id', 'company_id', 'product_id', 'uom_id', 'location_id',
             'location_dest_id', 'lot_id', 'lot_name', 'owner_id', 'package_id', 'result_package_id', 'quant_id'}
-        if (linked or target) and (protected & values.keys() or 'state' in values and not _SERVICE.get()):
+        if (linked or target) and not _SERVICE.get() and (protected & values.keys() or 'state' in values):
             raise AccessError(_('Advisor line identity, ownership and locations cannot be modified.'))
         if linked and any(p.state in ('done', 'cancel') for p in linked) and {'quantity', 'picked'} & values.keys():
             raise AccessError(_('Completed relocation quantities cannot be edited.'))

@@ -179,6 +179,12 @@ class RecommendationApproval(models.Model):
 
     def _live_evidence(self, picking=None):
         evidence = self._revalidate_live(picking=picking)
+        unrelated_lines = self.env['stock.move.line'].search_count([
+            ('product_id','=',self.product_id.id),('location_id','=',self.source_id.id),
+            ('state','not in',['done','cancel']),('quantity','>',0),
+            ('id','not in',picking.move_line_ids.ids if picking else [])])
+        if unrelated_lines:
+            evidence['reasons'].append('UNRELATED_RESERVATION_PRESENT')
         others = self.env['gt.slotting.commitment'].search([
             ('warehouse_id', '=', self.warehouse_id.id), ('state', 'in', ACTIVE),
             ('recommendation_id', '!=', self.id)])

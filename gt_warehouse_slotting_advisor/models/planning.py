@@ -117,6 +117,9 @@ class Plan(models.Model):
         run._authorize()
         if run.state != 'completed':
             raise ValidationError(_('Only completed analysis runs can generate plans.'))
+        if predecessor:
+            self.env['gt.slotting.stock.fence']._lock(run.warehouse_id.ids)
+            self.env.invalidate_all()
         self.env.cr.execute('SELECT pg_try_advisory_xact_lock(%s,%s)', [5403, run.id])
         if not self.env.cr.fetchone()[0]:
             raise ValidationError(_('This analysis is already generating a plan.'))
@@ -508,6 +511,8 @@ class Recommendation(models.Model):
             own = sum(picking.move_line_ids.filtered(lambda l: l.state not in ('done', 'cancel')).mapped('quantity_product_uom'))
             if self.product_id.uom_id.compare(sku.get('reserved', 0), own) == 0:
                 sku['reasons'] = [r for r in sku.get('reasons', []) if r != 'RESERVED_STOCK_PRESENT']
+            else:
+                sku.setdefault('reasons', []).append('RESERVATION_INTEGRITY_CONFLICT')
         obligations = self.env['gt.slotting.obligations']._collect(run, exclude_recommendation=self)
         products = {self.product_id.id} | {o['product_id'] for o in obligations}
         profiles = {p.product_id.id: p for p in self.env['gt.slotting.product.profile'].search([
