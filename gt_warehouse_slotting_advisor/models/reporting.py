@@ -204,11 +204,12 @@ class Dashboard(models.AbstractModel):
     @api.model
     def get_dashboard(self, filters=None):
         self._authorize()
-        f = filters or {}
+        f = {} if filters is None else filters
         if not isinstance(f, dict) or set(f)-{'company_id','warehouse_id','run_id','plan_id','date_start','date_end','abc','category_id','workflow_state'}:
             raise ValidationError(_('Invalid dashboard filters.'))
         for key in ('company_id','warehouse_id','run_id','plan_id','category_id'):
-            if f.get(key) and (type(f[key]) is not int or f[key] <= 0):
+            value = f.get(key)
+            if value is not None and value is not False and (type(value) is not int or value <= 0):
                 raise ValidationError(_('Filter record IDs must be positive integers.'))
         companies = self.env.companies & self.env.user.company_ids
         company = self.env['res.company'].browse(f.get('company_id')) if f.get('company_id') else self.env.company
@@ -302,7 +303,8 @@ class Dashboard(models.AbstractModel):
         card('events',_('Physical pick events'),events,summary._name,summary_domain,_('Sum of warehouse product summaries; source-bin repeated totals are excluded.'))
         card('daily_events',_('Physical picks / working day'),events/run.working_days,summary._name,summary_domain,_('Physical pick events divided by the immutable analysis working days.'))
         bin_domain=[('run_id','=',run.id),('configured_bin','=',True)]
-        card('configured_bins',_('Configured storage bins (snapshot)'),self.env['gt.slotting.occupancy.line'].search_count(bin_domain),'gt.slotting.occupancy.line',bin_domain,_('Configured bin profiles captured at analysis time. Legacy snapshots without profile-type metadata are not included.'))
+        snapshot_supported=bool(run.configuration.get('physical_pick_definition'))
+        card('configured_bins',_('Configured storage bins (snapshot)'),self.env['gt.slotting.occupancy.line'].search_count(bin_domain) if snapshot_supported else None,'gt.slotting.occupancy.line',bin_domain,_('Configured bin profiles captured at analysis time. Legacy snapshots without profile-type metadata have an unavailable count.'))
         card('configured_racks',_('Configured parent racks (snapshot)'),len(run.rack_ids),'gt.slotting.rack.line',[('run_id','=',run.id)],_('Nonoverlapping configured parent rack snapshots in this analysis.'))
         fast_domain=rec_domain+[('abc','=','a'),('state','=','recommended'),('workflow_state','in',['pending','deferred'])]
         fast_products=recs._read_group(fast_domain,[],['product_id:count_distinct'])
@@ -318,13 +320,16 @@ class Dashboard(models.AbstractModel):
         for model, rel in (('gt.slotting.occupancy.line','occupancy_ids'),('gt.slotting.rack.line','rack_ids')):
             counts = self.env[model]._read_group([('run_id','=',run.id)],['readiness'],['__count'])
             for readiness, count in counts:
-                card(model+readiness, ('Bins: ' if rel=='occupancy_ids' else 'Racks: ')+dict(self.env[model]._fields['readiness'].selection)[readiness],count,model,
+                card(model+readiness, (_('Locations: ') if rel=='occupancy_ids' else _('Racks: '))+dict(self.env[model]._fields['readiness'].selection)[readiness],count,model,
                      [('run_id','=',run.id),('readiness','=',readiness)],_('Physical occupancy at the displayed stock snapshot time; unknown measurements remain incomplete.'))
         bins = run.occupancy_ids.filtered('configured_bin')
         valid = bins.filtered(lambda b:b.complete and (b.measurements or {}).get('volume_limit',0))
         capacity = sum(b.measurements['volume_limit'] for b in valid)
+        unprofiled_stock=run.occupancy_ids.filtered(lambda b:not b.configured_bin and b.product_count>0)
         result['capacity'] = dict(volume_utilization=100*sum(valid.mapped('occupied_volume'))/capacity if capacity else None,
-            complete=len(valid)==len(bins), known_bins=len(valid), total_bins=len(bins))
+            complete=snapshot_supported and len(valid)==len(bins) and not unprofiled_stock,
+            known_bins=len(valid) if snapshot_supported else None,total_bins=len(bins) if snapshot_supported else None,
+            unprofiled_stock_locations=len(unprofiled_stock) if snapshot_supported else None)
         result['readiness'] = dict(product_ready=run.configuration.get('product_profile_ready'),
             product_total=run.configuration.get('product_profile_total'),bin_ready=run.configuration.get('bin_profile_ready'),
             bin_total=run.configuration.get('bin_profile_total'))

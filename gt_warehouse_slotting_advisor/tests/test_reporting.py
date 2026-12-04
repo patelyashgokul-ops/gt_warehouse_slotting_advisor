@@ -54,7 +54,7 @@ class TestReporting(SlottingFixture):
         self.assertTrue(self.dashboard()['empty'])
         for role in ('unauthorized','operator'):
             self.rejects(lambda:self.env['gt.slotting.dashboard'].with_user(self.users[role]).get_dashboard())
-        for values in [dict(company_id=self.other_company.id),dict(warehouse_id=self.warehouse_b.id),dict(warehouse_id=999999999),dict(run_id=-1),dict(plan_id='1'),dict(abc='x'),dict(date_start='bad'),dict(date_start='2026-12-03',date_end='2026-12-01')]:
+        for values in [[],False,dict(company_id=0),dict(company_id=True),dict(company_id=self.other_company.id),dict(warehouse_id=self.warehouse_b.id),dict(warehouse_id=999999999),dict(run_id=-1),dict(plan_id='1'),dict(abc='x'),dict(date_start='bad'),dict(date_start='2026-12-03',date_end='2026-12-01')]:
             self.rejects(lambda:self.env['gt.slotting.dashboard'].with_user(self.users['viewer']).get_dashboard(values))
         draft=self.request()
         self.rejects(lambda:self.dashboard(run_id=draft.id))
