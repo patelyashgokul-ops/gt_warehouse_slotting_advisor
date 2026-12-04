@@ -283,3 +283,145 @@ class TestApproval(SlottingFixture):
         self.assertEqual(picking.state,'done')
         self.assertEqual(self.qty(self.bin),before-7)
         _logger.info('PHASE4_UNRELATED_STANDARD_TRANSFER id=%s quantity=7 state=done',picking.id)
+
+    def test_P4_T022_T025_T028_execution_source_mutations(self):
+        rec,picking=self.transfer()
+        picking.action_confirm()
+        picking.action_assign()
+        picking.move_ids.picked=True
+        quant=self.env['stock.quant'].search([('product_id','=',self.product.id),('location_id','=',self.bin.id)])
+        owner=self.env['res.partner'].create({'name':'External owner'})
+        package=self.env['stock.package'].create({})
+        mutations=[(self.product,{'tracking':'lot'}),(quant,{'owner_id':owner.id}),
+            (quant,{'package_id':package.id}),(quant,{'quantity':-1}),(quant,{'quantity':210})]
+        for record,values in mutations:
+            with self.subTest(values=values), self.cr.savepoint() as sp:
+                record.write(values)
+                self.rejects(picking.button_validate)
+                self.assertEqual(rec.commitment_id.state,'linked')
+                self.assertNotEqual(picking.state,'done')
+                sp.rollback()
+        self.assertTrue(rec._live_evidence(picking.sudo())['eligible'])
+
+    def test_P4_T032_T039_capacity_and_compatibility_mutations(self):
+        rec,picking=self.transfer()
+        picking.action_confirm()
+        picking.action_assign()
+        picking.move_ids.picked=True
+        product_profile=self.Product.search([('product_id','=',self.product.id)])
+        dest_profile=self.Location.search([('location_id','=',self.destination.id)])
+        other_category=self.env['product.category'].create({'name':'Restricted category'})
+        mutations=[(product_profile,{'length':3}), (self.destination,{'active':False}),
+            (dest_profile,{'category_ids':[Command.set(other_category.ids)]}),
+            (dest_profile,{'mixing_policy':'single'}),(dest_profile,{'fixed_load_known':False}),
+            (dest_profile.rack_id,{'max_weight':100})]
+        for record,values in mutations:
+            with self.subTest(values=values),self.cr.savepoint() as sp:
+                record.write(values)
+                self.rejects(picking.button_validate)
+                self.assertEqual(self.qty(self.bin),199)
+                sp.rollback()
+        # The source and destination share a rack: the approved load is not added
+        # to its existing physical rack load a second time.
+        with self.cr.savepoint() as sp:
+            dest_profile.rack_id.write({'max_weight':450})
+            # Rack max change is operationally safe but historical profile change
+            # is still evaluated by the fresh capacity calculation.
+            result=rec._live_evidence(picking.sudo())
+            self.assertNotIn('RACK_OVER_CAPACITY',result['reasons'])
+            sp.rollback()
+
+    def test_P4_T037_standard_storage_and_self_deduplication(self):
+        run=self.setup_plan(alternatives=1)
+        category=self.env['stock.storage.category'].create(dict(name='Native bounded storage',max_weight=500,allow_new_product='same'))
+        self.destination.storage_category_id=category
+        rec=self.generate(run).recommendation_ids.with_user(self.users['manager'])
+        rec.action_approve()
+        rec.action_create_transfer()
+        picking=rec.picking_id.with_user(self.users['operator'])
+        picking.action_confirm()
+        picking.action_assign()
+        self.assertTrue(rec._live_evidence(picking.sudo())['eligible'])
+        picking.move_ids.picked=True
+        with self.cr.savepoint() as sp:
+            category.max_weight=100
+            self.rejects(picking.button_validate)
+            sp.rollback()
+        picking.button_validate()
+        self.assertEqual(picking.state,'done')
+
+    def test_P4_T040_pending_inbound_and_unrelated_reserved_execution(self):
+        rec=self.recommendation()
+        inbound=self.pick(quantities=[60],state='draft',destination=self.destination)
+        self.rejects(rec.action_approve)
+        inbound.action_cancel()
+        rec.action_approve()
+        rec.action_create_transfer()
+        picking=rec.picking_id.with_user(self.users['operator'])
+        picking.action_confirm()
+        picking.action_assign()
+        picking.do_unreserve()
+        unrelated=self.pick(quantities=[25],state='assigned')
+        self.assertEqual(sum(unrelated.move_line_ids.mapped('quantity_product_uom')),25)
+        self.rejects(picking.action_assign)
+        self.assertEqual(rec.commitment_id.state,'linked')
+
+    def test_P4_T053_stale_transfer_keeps_obligation(self):
+        rec,picking=self.transfer()
+        rec.plan_id.run_id.policy_id.write({'hourly_labor_cost':11})
+        rec.action_revalidate()
+        self.assertEqual(rec.workflow_state,'stale')
+        self.assertEqual(rec.commitment_id.state,'linked')
+        self.assertEqual(sum(o['quantity'] for o in rec.env['gt.slotting.obligations']._collect(rec.plan_id.run_id)
+            if o['destination_id']==self.destination.id),199)
+        self.rejects(picking.action_confirm)
+        self.rejects(lambda:rec.action_defer('Review next month'))
+        rec.action_cancel('Policy changed; rebuild recommendation')
+        self.assertEqual(rec.commitment_id.state,'released')
+
+    def test_P4_T083_T084_context_default_and_batch_integrity(self):
+        rec,picking=self.transfer()
+        self.rejects(lambda:self.env['stock.move'].with_context(default_picking_id=picking.id).create(dict(
+            product_id=self.product.id,product_uom_qty=1,uom_id=self.product.uom_id.id,
+            location_id=self.bin.id,location_dest_id=self.destination.id,company_id=self.company.id)))
+        self.rejects(lambda:self.env['stock.picking'].with_context(default_slotting_recommendation_id=rec.id).create(dict(
+            picking_type_id=self.warehouse.int_type_id.id,location_id=self.bin.id,location_dest_id=self.destination.id)))
+        self.rejects(lambda:(picking.move_ids | self.env['stock.move']).write({'product_uom_qty':1}))
+        self.assertEqual(len(picking.move_ids),1)
+
+    def test_P4_T093_T098_backorder_and_uom_integrity(self):
+        rec,picking=self.transfer()
+        picking.action_confirm()
+        picking.action_assign()
+        self.rejects(lambda:picking._create_backorder(from_manual_backorder=True))
+        self.rejects(lambda:picking.move_ids._split(20))
+        self.rejects(lambda:picking.move_line_ids.write({'uom_id':self.env.ref('uom.product_uom_kgm').id}))
+        self.assertFalse(picking.backorder_ids)
+        self.assertEqual(self.qty(self.bin),199)
+
+    def test_P4_T103_T109_T110_reconciliation_detects_without_moving(self):
+        rec,picking=self.transfer()
+        before=self.safety()['quants']
+        rec.action_reconcile()
+        rec.action_reconcile()
+        self.assertEqual(rec.workflow_state,'transfer_created')
+        model=type(picking)
+        with patch.object(model,'_slotting_sync',side_effect=ValidationError('Inconsistent inventory evidence')):
+            rec.action_reconcile()
+        self.assertEqual(rec.workflow_state,'blocked')
+        self.assertIn('INCONSISTENT_STOCK_EVIDENCE',rec.validation_evidence['reasons'])
+        self.assertEqual(before,self.safety()['quants'])
+        self.assertEqual(rec.commitment_id.state,'linked')
+
+    def test_P4_T122_T125_T126_scope_and_operational_link(self):
+        rec,picking=self.transfer()
+        operator=self.users['operator']
+        self.assertTrue(picking.with_user(operator).slotting_relocation)
+        self.rejects(lambda:picking.with_user(operator).read(['slotting_recommendation_id']))
+        self.users['viewer'].write({'slotting_warehouse_ids':[Command.clear()]})
+        for model in ('gt.slotting.audit','gt.slotting.commitment','gt.slotting.recommendation'):
+            recordset=self.env[model].with_user(self.users['viewer'])
+            self.assertFalse(recordset.search([('warehouse_id','=',self.warehouse.id)]))
+            self.assertEqual(recordset._read_group([('warehouse_id','=',self.warehouse.id)],[],['__count'])[0][0],0)
+        self.users['operator'].write({'slotting_warehouse_ids':[Command.clear()]})
+        self.rejects(picking.action_confirm)
