@@ -87,7 +87,7 @@ class Policy(models.Model):
     def _compute_readiness(self):
         for r in self:
             r.readiness = 'ready' if r.hourly_labor_cost > 0 else 'incomplete'
-    scheduled_analysis = fields.Boolean(default=False, help='Scheduling is not available in Phase 1.')
+    scheduled_analysis = fields.Boolean(default=False, help='Optional advisory analysis only. The global scheduled action must also be explicitly enabled.')
 
     @api.constrains('company_id','warehouse_id','active','picking_type_ids','lookback_days','analysis_working_days','projection_working_days','abc_a','abc_b','candidate_count','minimum_benefit','maximum_payback_days','hourly_labor_cost','relocation_minutes','additional_expense','scheduled_analysis','manager_id','default_access_seconds')
     def _validate_configuration(self):
@@ -104,8 +104,6 @@ class Policy(models.Model):
                 raise ValidationError(_('Select physical operation types belonging to this warehouse.'))
             if not r.manager_id.has_group('gt_warehouse_slotting_advisor.group_manager') or r.company_id not in r.manager_id.company_ids:
                 raise ValidationError(_('Responsible manager must be a Slotting Manager authorized for this company.'))
-            if r.scheduled_analysis:
-                raise ValidationError(_('Scheduled analysis is unavailable in Phase 1.'))
 
 
 class LocationProfile(models.Model):

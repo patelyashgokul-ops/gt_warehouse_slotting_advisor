@@ -199,7 +199,12 @@ class Run(models.Model):
                   'operation_type_details': [{'id': t.id, 'name': t.display_name, 'code': t.code} for t in policy.picking_type_ids],
                   'source_bin_details': [{'id': loc.id, 'name': loc.complete_name} for loc in self.source_bin_ids],
                   'timezone': self.analysis_tz, 'near_capacity_percent': 80,
-                  'policy_name': policy.name, 'gross_load_assumption': 'Unknown packages block; loose-stock weight excludes fixed rack equipment.'}
+                  'policy_name': policy.name, 'physical_pick_definition': 'completed-picking-product-source-v1',
+                  'location_profiles': {str(p.location_id.id): dict(access_seconds=p.access_seconds,
+                      accessibility=p.accessibility, length=p.length, width=p.width, height=p.height,
+                      rack_id=p.rack_id.id) for p in self.env['gt.slotting.location.profile'].search([
+                          ('company_id', '=', self.company_id.id), ('warehouse_id', '=', self.warehouse_id.id)])},
+                  'gross_load_assumption': 'Unknown packages block; loose-stock weight excludes fixed rack equipment.'}
         super().write({'configuration': config, 'source_scope': self.source_bin_ids.ids, 'snapshot_at': fields.Datetime.now()})
         service = self.env['gt.slotting.measurement']
         live = service._measure(self, locations)
