@@ -83,10 +83,7 @@ def build_case(env, case):
         operation=transfer(products[0],25,sources[0],customer,warehouse.out_type_id,done=False)
         operation.action_confirm()
         operation.do_unreserve()
-    if case=='inbound':
-        operation=transfer(products[1],60,supplier,destinations[0],warehouse.in_type_id,done=False)
-        operation.action_confirm()
-        operation.move_ids.quantity=60
-        operation.move_ids.picked=True
     return dict(company=company.id,warehouse=warehouse.id,users=users.ids,recs=recs,
-        operation=operation.id if operation else None,picking=rec.picking_id.id)
+        operation=operation.id if operation else None,picking=rec.picking_id.id,
+        receipt_product=products[1].id,supplier=supplier.id,destination=destinations[0].id,
+        receipt_type=warehouse.in_type_id.id)

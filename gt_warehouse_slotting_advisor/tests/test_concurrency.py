@@ -1,7 +1,7 @@
 """Independent PostgreSQL transactions, real business operations, whole retry."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from threading import Barrier
+from threading import Barrier, Event
 import json
 import logging
 import time
@@ -159,18 +159,35 @@ class TestSlottingConcurrency(BaseCase):
 
     def test_P4_T061_standard_inbound_execution(self):
         data=self.fixture('inbound')
-        result=self.race(data,[lambda env,r,d:r.picking_id.button_validate(),lambda env,r,d:env['stock.picking'].browse(d['operation']).button_validate()])
+        receipt_locked=Event()
+        def receive(env,rec,data):
+            picking=env['stock.picking'].create(dict(company_id=data['company'],picking_type_id=data['receipt_type'],
+                location_id=data['supplier'],location_dest_id=data['destination']))
+            product=env['product.product'].browse(data['receipt_product'])
+            move=env['stock.move'].create(dict(company_id=data['company'],picking_id=picking.id,
+                product_id=product.id,product_uom_qty=60,uom_id=product.uom_id.id,
+                location_id=data['supplier'],location_dest_id=data['destination']))
+            picking.action_confirm()
+            picking.action_assign()  # natural standard entry acquires the fence
+            receipt_locked.set()
+            move.quantity=60
+            move.picked=True
+            picking.button_validate()
+            return picking.id
+        def execute(env,rec,data):
+            if not receipt_locked.wait(timeout=20):
+                raise AssertionError('Standard receipt did not acquire its stock fence')
+            return rec.picking_id.button_validate()
+        result=self.race(data,[execute,receive])
         with self.registry.cursor() as cr:
             env=api.Environment(cr,1,{'allowed_company_ids':[data['company']]})
             rec=env['gt.slotting.recommendation'].browse(data['recs'][0])
-            standard=env['stock.picking'].browse(data['operation'])
+            standard=env['stock.picking'].browse(result[1]['result'])
             self.assertEqual(standard.state,'done')
-            # If advisor wins first it is safe at its execution instant; ordinary
-            # receipts remain unrestricted afterwards. If receipt wins, advisor
-            # must block against the changed physical occupancy.
-            if rec.picking_id.state!='done':
-                self.assertEqual(result[0]['outcome'],'blocked')
-                self.assertEqual(rec.commitment_id.state,'linked')
+            self.assertEqual(result[0]['outcome'],'blocked')
+            self.assertNotEqual(rec.picking_id.state,'done')
+            self.assertEqual(rec.commitment_id.state,'linked')
+            self.assertGreaterEqual(result[0]['retries'],1)
         _logger.info('PHASE4_CONCURRENCY %s',json.dumps(dict(case='standard_inbound',results=result)))
 
     def test_P4_T062_T064_rollback_and_snapshot(self):
