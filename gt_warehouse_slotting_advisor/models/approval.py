@@ -324,8 +324,8 @@ class RecommendationApproval(models.Model):
             if self.workflow_state == 'completed' or (self.picking_id and self.picking_id.state == 'done'):
                 raise ValidationError(_('Completed relocation history cannot be cancelled.'))
             if self.picking_id and self.picking_id.state != 'cancel':
-                from .stock_execution import stock_service
-                with stock_service():
+                from .stock_execution import cancellation_service
+                with cancellation_service():
                     self.picking_id.action_cancel()
             if self.picking_id and any(m.state != 'cancel' for m in self.picking_id.move_ids):
                 raise ValidationError(_('Outstanding stock obligations must be cancelled first.'))

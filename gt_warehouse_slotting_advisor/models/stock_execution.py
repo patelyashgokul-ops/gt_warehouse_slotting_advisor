@@ -12,6 +12,7 @@ from odoo.exceptions import AccessError, ValidationError
 
 _SERVICE = ContextVar('slotting_stock_service', default=False)
 _EXECUTION = ContextVar('slotting_stock_execution', default=False)
+_CANCELLATION = ContextVar('slotting_stock_cancellation', default=False)
 
 
 @contextmanager
@@ -21,6 +22,16 @@ def stock_service():
         yield
     finally:
         _SERVICE.reset(token)
+
+
+@contextmanager
+def cancellation_service():
+    token = _CANCELLATION.set(True)
+    try:
+        with stock_service():
+            yield
+    finally:
+        _CANCELLATION.reset(token)
 
 
 class WarehouseFenceField(models.Model):
@@ -130,8 +141,9 @@ class QuantFence(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        self.env['gt.slotting.stock.fence']._locations([v.get('location_id') or self.env.context.get('default_location_id')
-            for v in vals_list if v.get('location_id') or self.env.context.get('default_location_id')])
+        default_location = self.default_get(['location_id']).get('location_id') if any(not v.get('location_id') for v in vals_list) else None
+        self.env['gt.slotting.stock.fence']._locations([v.get('location_id') or default_location
+            for v in vals_list if v.get('location_id') or default_location])
         return super().create(vals_list)
 
     def write(self, values):
@@ -276,6 +288,11 @@ class Picking(models.Model):
             raise AccessError(_('Advisor relocations cannot be duplicated. Generate a fresh recommendation.'))
         return super().copy(default)
 
+    def copy_data(self, default=None):
+        if self._slotting_linked():
+            raise AccessError(_('Advisor transfer duplication is prohibited.'))
+        return super().copy_data(default)
+
     def unlink(self):
         if self._slotting_linked():
             raise AccessError(_('Advisor transfer history cannot be deleted.'))
@@ -293,7 +310,7 @@ class Picking(models.Model):
 
     def action_cancel(self):
         linked = self._slotting_linked()
-        if linked and not _SERVICE.get():
+        if linked and not _CANCELLATION.get():
             raise ValidationError(_('Cancel this relocation from the manager decision wizard with a reason.'))
         for picking in linked:
             if picking.state == 'done':
@@ -330,13 +347,15 @@ class Move(models.Model):
             result = super().create(vals_list)
             if not _SERVICE.get():
                 result._slotting_pickings()._slotting_integrity()
+            (result.move_orig_ids | result.move_dest_ids)._slotting_pickings()._slotting_integrity()
             return result
 
     def write(self, values):
         linked = self._slotting_pickings()
         target = self.env['stock.picking'].browse(values.get('picking_id'))._slotting_linked()
         protected = {'company_id', 'picking_id', 'picking_type_id', 'product_id', 'product_uom_qty', 'uom_id',
-            'location_id', 'location_dest_id', 'restrict_partner_id', 'move_orig_ids', 'move_dest_ids', 'is_inventory', 'is_scrap'}
+            'location_id', 'location_dest_id', 'restrict_partner_id', 'move_orig_ids', 'move_dest_ids', 'is_inventory', 'is_scrap',
+            'warehouse_id', 'rule_id', 'route_ids', 'procure_method', 'origin_returned_move_id'}
         if (linked or target) and not _SERVICE.get() and (protected & values.keys() or 'state' in values):
             raise AccessError(_('The approved stock movement cannot be modified.'))
         if linked and any(p.state in ('done', 'cancel') for p in linked) and {'quantity', 'picked', 'move_line_ids'} & values.keys():
@@ -344,6 +363,7 @@ class Move(models.Model):
         with self.env.cr.savepoint():
             result = super().write(values)
             linked._slotting_integrity()
+            (self.move_orig_ids | self.move_dest_ids)._slotting_pickings()._slotting_integrity()
             return result
 
     def copy(self, default=None):
@@ -395,7 +415,7 @@ class Move(models.Model):
 
     def _action_cancel(self):
         linked = self._slotting_pickings()
-        if linked and not _SERVICE.get():
+        if linked and not _CANCELLATION.get():
             # Lower level direct cancellation follows the same authorized entry.
             return linked.action_cancel()
         return super()._action_cancel()
@@ -421,7 +441,10 @@ class MoveLine(models.Model):
             raise AccessError(_('Completed relocation lines cannot be added.'))
         with self.env.cr.savepoint():
             result = super().create(vals_list)
-            result._slotting_pickings()._slotting_integrity()
+            actual_linked = result._slotting_pickings()
+            if actual_linked and any(p.state in ('done', 'cancel') for p in actual_linked):
+                raise AccessError(_('Completed relocation lines cannot be added, including through defaults.'))
+            actual_linked._slotting_integrity()
             return result
 
     def write(self, values):
