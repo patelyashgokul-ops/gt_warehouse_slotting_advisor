@@ -1,5 +1,6 @@
 """Read-only standard inbound adapter and per-scenario capacity ledger."""
 from copy import deepcopy
+import math
 
 from odoo import models, _
 from odoo.exceptions import AccessError, ValidationError
@@ -41,10 +42,12 @@ class Obligations(models.AbstractModel):
             by_move.setdefault(line.move_id.id, []).append(line)
         result = []
         for move in moves:
+            if not math.isfinite(move.product_qty) or move.product_qty < 0:
+                raise ValidationError(_('Invalid pending demand requires inventory review.'))
             represented = 0.0
             for line in by_move.get(move.id, []):
                 qty = line.quantity_product_uom
-                if qty < 0:
+                if not math.isfinite(qty) or qty < 0:
                     raise ValidationError(_('Negative pending quantities require inventory review.'))
                 if qty > 0:
                     result.append(dict(key='sml:%s' % line.id, kind='pending', move_id=move.id,

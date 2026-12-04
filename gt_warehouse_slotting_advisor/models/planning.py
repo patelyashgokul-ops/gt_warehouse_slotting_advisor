@@ -173,6 +173,8 @@ class Plan(models.Model):
                 codes.append('NO_RELIABLE_PICK_HISTORY')
             if not sp or sp.accessibility == 'unknown' or sp.access_seconds <= 0:
                 codes.append('MISSING_ACCESSIBILITY_DATA')
+            if not sp or sp.profile_type != 'bin' or source_id not in leaves or not locmap[source_id].active:
+                codes.append('INVALID_PLANNING_SCOPE')
             if sku['executable'] <= 0:
                 codes.append('SOURCE_QUANTITY_UNAVAILABLE')
             if source_id in incoming:
@@ -499,11 +501,24 @@ class Recommendation(models.Model):
         if self.source_id.id not in by_location or self.destination_id.id not in by_location:
             physical['reasons'].append('INVALID_PLANNING_SCOPE')
             return dict(eligible=False, reasons=physical['reasons'])
+        current_policy = {k:run.policy_id[k] for k in POLICY_KEYS}
         f = financial(self.picks_per_day, by_location[self.source_id.id].access_seconds,
-            by_location[self.destination_id.id].access_seconds, {k:run.policy_id[k] for k in POLICY_KEYS})
+            by_location[self.destination_id.id].access_seconds, current_policy)
         physical['reasons'].extend(f['reasons'])
+        changed = []
+        service = self.env['gt.slotting.plan']
+        selected = next((c for c in historical['candidates'] if c['destination_id']==self.destination_id.id), {})
+        for key, old, current in [
+            ('policy',self.plan_id.snapshot['policy'],current_policy),
+            ('product',historical['product'],service._product_snapshot(profiles.get(self.product_id.id))),
+            ('source_profile',historical['source_profile'],service._location_snapshot(by_location[self.source_id.id])),
+            ('destination_profile',selected.get('destination_profile'),service._location_snapshot(by_location[self.destination_id.id]))]:
+            if old != current:
+                changed.append(key)
+        if changed:
+            physical['reasons'].append('STALE_ANALYSIS')
         return dict(eligible=not physical['reasons'], reasons=sorted(set(physical['reasons'])),
-                    physical=physical, financial=f, obligations=obligations,
+                    physical=physical, financial=f, obligations=obligations, changed_inputs=changed,
                     assumptions='Revalidate again while acquiring Phase 4 commitments; no reservation acquired.')
     _source_unique = models.Constraint('UNIQUE(plan_id,product_id,source_id)', 'Only one full source SKU per plan.')
 
