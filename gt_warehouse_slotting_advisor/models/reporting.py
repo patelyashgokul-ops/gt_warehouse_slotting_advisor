@@ -216,7 +216,10 @@ class Dashboard(models.AbstractModel):
             raise AccessError(_('Company is outside your authorized scope.'))
         warehouses = self.env.user.slotting_warehouse_ids.filtered(lambda w: w.active and w.company_id == company)
         warehouses.check_access('read')
-        warehouse = self.env['stock.warehouse'].browse(f['warehouse_id']) if f.get('warehouse_id') else warehouses[:1]
+        latest = self.env['gt.slotting.run'].search([('company_id','=',company.id),('warehouse_id','in',warehouses.ids),
+            ('state','=','completed')],order='finished_at desc,id desc',limit=1)
+        configured = self.env['gt.slotting.policy'].search([('company_id','=',company.id),('warehouse_id','in',warehouses.ids)],limit=1)
+        warehouse = self.env['stock.warehouse'].browse(f['warehouse_id']) if f.get('warehouse_id') else (latest.warehouse_id or configured.warehouse_id or warehouses[:1])
         if warehouse and warehouse not in warehouses:
             raise AccessError(_('Warehouse is outside your authorized scope.'))
         domain = [('company_id','=',company.id), ('warehouse_id','=',warehouse.id or 0), ('state','=','completed')]

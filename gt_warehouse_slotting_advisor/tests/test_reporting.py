@@ -99,6 +99,7 @@ class TestReporting(SlottingFixture):
         nohistory=next(a for a in data['abc'] if a['key']=='unclassified')
         self.assertEqual(nohistory['product_share'],50)
         self.assertEqual(nohistory['event_share'],0)
+        _logger.info('P5_ABC_INDEPENDENT_SAMPLE %s',json.dumps(data['abc']))
 
     def test_P5_T021_T032_capacity_obligations_and_unknown(self):
         rec=self.approved()
