@@ -330,8 +330,26 @@ class Dashboard(models.AbstractModel):
         result['categories'] = [dict(id=i,name=n) for i,n in summary._read_group([('run_id','=',run.id),('category_snapshot_id','>',0)],['category_snapshot_id','category_name'],[])]
         result['states'] = [dict(key=k,name=v) for k,v in labels.items()]
         result['top_products'] = summary.search(summary_domain,order='events desc, id',limit=10).read(['product_id','events','abc'])
-        result['issues'] = [dict(code=c,count=n,action=action('gt.slotting.exception',[('run_id','=',run.id),('code','=',c)]))
-            for c,n in self.env['gt.slotting.exception']._read_group([('run_id','=',run.id)],['code'],['__count'])]
+        issue_model=self.env['gt.slotting.exception']
+        issue_labels=dict(issue_model._fields['code'].selection)
+        def issue_group(code):
+            if code.startswith(('MISSING_','INVALID_')): return _('Configuration')
+            if code in ('NO_PICK_HISTORY','INSUFFICIENT_PICK_HISTORY'): return _('History coverage')
+            if code in ('NEGATIVE_STOCK','UNKNOWN_PACKAGE_OCCUPANCY','UNKNOWN_PHYSICAL_LOAD','INCOMPLETE_OCCUPANCY','BIN_OVER_CAPACITY','RACK_OVER_CAPACITY'): return _('Inventory data and capacity')
+            return _('Operational restriction')
+        result['issues'] = [dict(code=c,label=issue_labels.get(c,c),group=issue_group(c),count=n,
+            action=action('gt.slotting.exception',[('run_id','=',run.id),('code','=',c)]))
+            for c,n in issue_model._read_group([('run_id','=',run.id)],['code'],['__count'])]
+        financial_codes={'INVALID_FINANCIAL_ASSUMPTIONS','NON_POSITIVE_DAILY_BENEFIT','NON_POSITIVE_NET_BENEFIT','MINIMUM_BENEFIT_NOT_MET','MAXIMUM_PAYBACK_EXCEEDED'}
+        financial_issues={}
+        for codes,n in recs._read_group(rec_domain+[('state','=','blocked')],['blocking_codes'],['__count']):
+            for code in set((codes or '').split()) & financial_codes:
+                count,combinations=financial_issues.setdefault(code,[0,[]])
+                financial_issues[code][0]+=n
+                combinations.append(codes)
+        for code,(count,combinations) in sorted(financial_issues.items()):
+            result['issues'].append(dict(code='planning:'+code,label=code.replace('_',' ').capitalize(),
+                group=_('Financial eligibility'),count=count,action=action(recs._name,rec_domain+[('blocking_codes','in',combinations)])))
         if plan:
             financial = {}
             stages = dict(proposed=[('workflow_state','in',['pending','deferred'])],
