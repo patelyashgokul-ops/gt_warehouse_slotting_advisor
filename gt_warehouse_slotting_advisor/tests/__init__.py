@@ -7,3 +7,4 @@ from . import test_approval
 from . import test_concurrency
 from . import test_stock_regression
 from . import test_reporting
+from . import test_release
