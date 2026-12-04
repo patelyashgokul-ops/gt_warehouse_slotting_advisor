@@ -1,0 +1,370 @@
+"""Native stock workflow guards and repeatable-read warehouse write fence.
+
+The fence never changes quant quantities. Standard Odoo alone changes physical
+and reserved quantities. Private ContextVars cannot be supplied by RPC context.
+"""
+from contextlib import contextmanager
+from contextvars import ContextVar
+import math
+
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, ValidationError
+
+_SERVICE = ContextVar('slotting_stock_service', default=False)
+_EXECUTION = ContextVar('slotting_stock_execution', default=False)
+
+
+@contextmanager
+def stock_service():
+    token = _SERVICE.set(True)
+    try:
+        yield
+    finally:
+        _SERVICE.reset(token)
+
+
+class WarehouseFenceField(models.Model):
+    _inherit = 'stock.warehouse'
+
+    slotting_lock_version = fields.Integer(default=0, copy=False, groups='base.group_system')
+
+    def write(self, values):
+        if 'slotting_lock_version' in values:
+            raise AccessError(_('The stock transaction fence is service maintained.'))
+        return super().write(values)
+
+
+class StockFence(models.AbstractModel):
+    _name = 'gt.slotting.stock.fence'
+    _description = 'Transaction scoped stock mutation fence'
+
+    def _lock(self, warehouse_ids):
+        # Sorted warehouse rows first. UPDATE both locks and detects a stale RR
+        # snapshot: PostgreSQL 40001 must escape to Odoo's whole-request retry.
+        # Repeated entry in the same transaction is safe. Never manually commit.
+        for warehouse_id in sorted(set(warehouse_ids)):
+            self.env.cr.execute('''UPDATE stock_warehouse
+                SET slotting_lock_version=COALESCE(slotting_lock_version,0)+1
+                WHERE id=%s''', [warehouse_id])
+
+    def _locations(self, location_ids):
+        if not location_ids:
+            return
+        # Count/identity-only internal coordination; no protected data returned.
+        self.env.cr.execute('''SELECT DISTINCT w.id FROM stock_warehouse w
+            JOIN stock_location root ON root.id=w.view_location_id
+            JOIN stock_location l ON l.parent_path LIKE root.parent_path || '%%'
+            WHERE l.id=ANY(%s) AND EXISTS
+            (SELECT 1 FROM gt_slotting_location_profile p WHERE p.warehouse_id=w.id)
+            ORDER BY w.id''', [list(set(location_ids))])
+        self._lock([row[0] for row in self.env.cr.fetchall()])
+
+
+class QuantFence(models.Model):
+    _inherit = 'stock.quant'
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        self.env['gt.slotting.stock.fence']._locations([v.get('location_id') or self.env.context.get('default_location_id')
+            for v in vals_list if v.get('location_id') or self.env.context.get('default_location_id')])
+        return super().create(vals_list)
+
+    def write(self, values):
+        if {'quantity', 'reserved_quantity', 'location_id', 'product_id', 'lot_id', 'package_id', 'owner_id'} & values.keys():
+            self.env['gt.slotting.stock.fence']._locations(self.location_id.ids + ([values['location_id']] if values.get('location_id') else []))
+        return super().write(values)
+
+    def unlink(self):
+        self.env['gt.slotting.stock.fence']._locations(self.location_id.ids)
+        return super().unlink()
+
+
+class Picking(models.Model):
+    _inherit = 'stock.picking'
+
+    slotting_recommendation_id = fields.Many2one('gt.slotting.recommendation', check_company=True,
+        ondelete='restrict', copy=False, index=True, groups='gt_warehouse_slotting_advisor.group_viewer')
+    slotting_commitment_id = fields.Many2one('gt.slotting.commitment', check_company=True,
+        ondelete='restrict', copy=False, groups='gt_warehouse_slotting_advisor.group_viewer')
+    slotting_relocation = fields.Boolean(compute='_compute_slotting_relocation', compute_sudo=True)
+    _one_slotting_transfer = models.Constraint('UNIQUE(slotting_recommendation_id)', 'One transfer per approved recommendation.')
+    _one_slotting_commitment = models.Constraint('UNIQUE(slotting_commitment_id)', 'One transfer per capacity commitment.')
+
+    @api.depends('slotting_recommendation_id')
+    def _compute_slotting_relocation(self):
+        for picking in self:
+            picking.slotting_relocation = bool(picking.slotting_recommendation_id)
+
+    def _slotting_linked(self):
+        return self.filtered(lambda p: bool(p.sudo().slotting_recommendation_id))
+
+    def _slotting_integrity(self, final=False, done=False):
+        for picking in self.sudo():
+            rec = picking.slotting_recommendation_id
+            if not rec:
+                continue
+            c = picking.slotting_commitment_id
+            if (not c or c != rec.commitment_id or c.recommendation_id != rec
+                    or (rec.picking_id and rec.picking_id != picking)
+                    or picking.company_id != rec.company_id
+                    or picking.picking_type_id != rec.warehouse_id.int_type_id
+                    or picking.picking_type_id.code != 'internal'
+                    or picking.location_id != rec.source_id or picking.location_dest_id != rec.destination_id
+                    or picking.backorder_id or picking.backorder_ids or len(picking.move_ids) != 1):
+                raise ValidationError(_('Advisor transfer identity is inconsistent. Manager review is required.'))
+            move = picking.move_ids
+            if (move.product_id != rec.product_id or move.company_id != rec.company_id
+                    or move.uom_id.id != rec.approval_evidence['uom_id']
+                    or rec.product_id.uom_id.compare(move.product_qty, rec.quantity)
+                    or move.location_id != rec.source_id or move.location_dest_id != rec.destination_id
+                    or move.restrict_partner_id or move.move_orig_ids or move.move_dest_ids
+                    or move.is_inventory or move.is_scrap):
+                raise ValidationError(_('The approved movement scope cannot be modified.'))
+            for line in picking.move_line_ids:
+                if (line.move_id != move or line.picking_id != picking or line.product_id != rec.product_id
+                        or line.company_id != rec.company_id or line.uom_id != rec.product_id.uom_id
+                        or line.location_id != rec.source_id or line.location_dest_id != rec.destination_id
+                        or line.lot_id or line.lot_name or line.owner_id or line.package_id or line.result_package_id
+                        or not math.isfinite(line.quantity) or line.quantity < 0):
+                    raise ValidationError(_('Advisor move lines must retain the approved loose stock and exact locations.'))
+            if final or done:
+                qty = sum(picking.move_line_ids.mapped('quantity_product_uom'))
+                if rec.product_id.uom_id.compare(qty, rec.quantity) or not picking.move_line_ids:
+                    raise ValidationError(_('Execute exactly the full approved quantity; partial relocation and excess are prohibited.'))
+                if final and any(not l.picked for l in picking.move_line_ids):
+                    raise ValidationError(_('All approved stock must be marked picked before execution.'))
+                if done and (picking.state != 'done' or move.state != 'done' or any(l.state != 'done' for l in picking.move_line_ids)):
+                    raise ValidationError(_('Actual completed inventory evidence is incomplete.'))
+
+    def _slotting_guard(self, final=False):
+        self.check_access('write')
+        for picking in self._slotting_linked():
+            secure = picking.sudo()
+            rec = secure.slotting_recommendation_id
+            # Stock-only operators get no advisor/financial read privilege. Their
+            # actual stock rights, allowed companies and warehouse scope are checked
+            # before the narrowly scoped internal validation reads are elevated.
+            if not self.env.user.has_group('stock.group_stock_user') or rec.company_id not in self.env.companies or rec.warehouse_id not in self.env.user.slotting_warehouse_ids:
+                raise AccessError(_('You are not authorized to execute this warehouse relocation.'))
+            picking.move_ids.check_access('write')
+            self.env.flush_all()
+            self.env['gt.slotting.stock.fence']._lock(rec.warehouse_id.ids)
+            self.env.invalidate_all()
+            if rec.workflow_state not in ('transfer_created', 'in_progress') or rec.commitment_id.state != 'linked':
+                raise ValidationError(_('The advisor approval is inactive or requires review.'))
+            picking._slotting_integrity(final=final)
+            rec._require_live(secure)
+
+    def _slotting_sync(self):
+        for picking in self._slotting_linked():
+            rec = picking.sudo().slotting_recommendation_id
+            previous = rec.workflow_state
+            state = picking.state
+            if state == 'done':
+                picking._slotting_integrity(done=True)
+                target, event = 'completed', 'TRANSFER_COMPLETED'
+                if rec.commitment_id.state != 'fulfilled':
+                    rec.commitment_id._change({'state': 'fulfilled'})
+                    rec._event('COMMITMENT_FULFILLED', actor=self.env.uid)
+            elif state == 'cancel':
+                if any(m.state != 'cancel' for m in picking.move_ids):
+                    raise ValidationError(_('Cancellation evidence is inconsistent.'))
+                target, event = 'cancelled', 'TRANSFER_CANCELLED'
+                if rec.commitment_id.state in ('active', 'linked'):
+                    rec.commitment_id._change(dict(state='released', released_by=self.env.uid,
+                        released_at=fields.Datetime.now(), release_reason='Standard transfer cancelled'))
+                    rec._event('COMMITMENT_RELEASED', actor=self.env.uid)
+            else:
+                picking._slotting_integrity()
+                if previous in ('stale', 'blocked'):
+                    continue
+                target = 'transfer_created' if state == 'draft' else 'in_progress'
+                event = 'TRANSFER_CONFIRMED'
+            if previous != target:
+                rec._workflow_write({'workflow_state': target})
+                rec._event(event, previous, actor=self.env.uid)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if not _SERVICE.get() and any(v.get('slotting_recommendation_id') or v.get('slotting_commitment_id')
+                or self.env.context.get('default_slotting_recommendation_id') or self.env.context.get('default_slotting_commitment_id') for v in vals_list):
+            raise AccessError(_('Advisor linkage is created only by manager approval services.'))
+        return super().create(vals_list)
+
+    def write(self, values):
+        linked = self._slotting_linked()
+        if not _SERVICE.get() and ({'slotting_recommendation_id', 'slotting_commitment_id'} & values.keys()
+                or linked and {'company_id', 'picking_type_id', 'location_id', 'location_dest_id', 'backorder_id', 'state'} & values.keys()):
+            raise AccessError(_('Approved transfer identity and workflow cannot be assigned directly.'))
+        with self.env.cr.savepoint():
+            result = super().write(values)
+            linked._slotting_integrity()
+            return result
+
+    def copy(self, default=None):
+        if self._slotting_linked():
+            raise AccessError(_('Advisor relocations cannot be duplicated. Generate a fresh recommendation.'))
+        return super().copy(default)
+
+    def unlink(self):
+        if self._slotting_linked():
+            raise AccessError(_('Advisor transfer history cannot be deleted.'))
+        return super().unlink()
+
+    def button_validate(self):
+        # Inspect quantities before standard draft auto-fill or backorder wizards.
+        for picking in self._slotting_linked():
+            picking._slotting_integrity()
+            rec = picking.sudo().slotting_recommendation_id
+            if rec.product_id.uom_id.compare(sum(picking.move_line_ids.mapped('quantity_product_uom')), rec.quantity):
+                raise ValidationError(_('Record the complete approved quantity before validating.'))
+        with self.env.cr.savepoint(), stock_service():
+            return super().button_validate()
+
+    def action_cancel(self):
+        linked = self._slotting_linked()
+        for picking in linked:
+            if picking.state == 'done':
+                raise ValidationError(_('Completed advisor relocations cannot be cancelled.'))
+            rec = picking.sudo().slotting_recommendation_id
+            if not self.env.user.has_group('gt_warehouse_slotting_advisor.group_manager'):
+                raise AccessError(_('A Slotting Manager must cancel an advisor relocation.'))
+            picking.check_access('write')
+            if rec.company_id not in self.env.companies or rec.warehouse_id not in self.env.user.slotting_warehouse_ids:
+                raise AccessError(_('Warehouse is outside your scope.'))
+        with self.env.cr.savepoint(), stock_service():
+            result = super().action_cancel()
+            linked._slotting_sync()
+            return result
+
+    def _create_backorder(self, backorder_moves=None, from_manual_backorder=False):
+        if self._slotting_linked() and (backorder_moves or from_manual_backorder or any(m.state not in ('done', 'cancel') for m in self._slotting_linked().move_ids)):
+            raise ValidationError(_('Advisor backorders and transfer splitting are prohibited.'))
+        return super()._create_backorder(backorder_moves, from_manual_backorder)
+
+
+class Move(models.Model):
+    _inherit = 'stock.move'
+
+    def _slotting_pickings(self):
+        return self.picking_id._slotting_linked()
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        parents = self.env['stock.picking'].browse([v['picking_id'] for v in vals_list if v.get('picking_id')])._slotting_linked()
+        if parents and not _SERVICE.get():
+            raise AccessError(_('Unrelated moves cannot be added to an advisor transfer.'))
+        return super().create(vals_list)
+
+    def write(self, values):
+        linked = self._slotting_pickings()
+        target = self.env['stock.picking'].browse(values.get('picking_id'))._slotting_linked()
+        protected = {'company_id', 'picking_id', 'picking_type_id', 'product_id', 'product_uom_qty', 'uom_id',
+            'location_id', 'location_dest_id', 'restrict_partner_id', 'move_orig_ids', 'move_dest_ids', 'is_inventory', 'is_scrap'}
+        if (linked or target) and (protected & values.keys() or 'state' in values and not _SERVICE.get()):
+            raise AccessError(_('The approved stock movement cannot be modified.'))
+        if linked and any(p.state in ('done', 'cancel') for p in linked) and {'quantity', 'picked', 'move_line_ids'} & values.keys():
+            raise AccessError(_('Completed or cancelled relocation stock cannot be edited.'))
+        with self.env.cr.savepoint():
+            result = super().write(values)
+            linked._slotting_integrity()
+            return result
+
+    def copy(self, default=None):
+        if self._slotting_pickings():
+            raise AccessError(_('Advisor moves cannot be duplicated.'))
+        return super().copy(default)
+
+    def unlink(self):
+        if self._slotting_pickings():
+            raise AccessError(_('Advisor movement history cannot be deleted.'))
+        return super().unlink()
+
+    def _action_confirm(self, merge=True, merge_into=False, create_proc=True):
+        linked = self._slotting_pickings()
+        with self.env.cr.savepoint(), stock_service():
+            linked._slotting_guard()
+            result = super()._action_confirm(merge=False if linked else merge, merge_into=merge_into, create_proc=create_proc)
+            linked._slotting_sync()
+            return result
+
+    def _action_assign(self, force_qty=False):
+        linked = self._slotting_pickings()
+        with self.env.cr.savepoint(), stock_service():
+            linked._slotting_guard()
+            result = super()._action_assign(force_qty=force_qty)
+            linked._slotting_integrity()
+            linked._slotting_sync()
+            return result
+
+    def _action_done(self, cancel_backorder=False):
+        linked = self._slotting_pickings()
+        with self.env.cr.savepoint(), stock_service():
+            linked._slotting_guard(final=True)
+            token = _EXECUTION.set(True)
+            try:
+                result = super()._action_done(cancel_backorder=cancel_backorder)
+            finally:
+                _EXECUTION.reset(token)
+            linked._slotting_sync()
+            return result
+
+    def _action_cancel(self):
+        linked = self._slotting_pickings()
+        if linked and not _SERVICE.get():
+            # Lower level direct cancellation follows the same authorized entry.
+            return linked.action_cancel()
+        return super()._action_cancel()
+
+    def _split(self, qty, restrict_partner_id=False):
+        if self._slotting_pickings():
+            raise ValidationError(_('Advisor relocation cannot be split or backordered.'))
+        return super()._split(qty, restrict_partner_id)
+
+
+class MoveLine(models.Model):
+    _inherit = 'stock.move.line'
+
+    def _slotting_pickings(self):
+        return (self.picking_id | self.move_id.picking_id)._slotting_linked()
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        parents = self.env['stock.picking'].browse([v['picking_id'] for v in vals_list if v.get('picking_id')])
+        moves = self.env['stock.move'].browse([v['move_id'] for v in vals_list if v.get('move_id')])
+        linked = (parents | moves.picking_id)._slotting_linked()
+        if linked and any(p.state in ('done', 'cancel') for p in linked):
+            raise AccessError(_('Completed relocation lines cannot be added.'))
+        with self.env.cr.savepoint():
+            result = super().create(vals_list)
+            result._slotting_pickings()._slotting_integrity()
+            return result
+
+    def write(self, values):
+        linked = self._slotting_pickings()
+        target = self.env['stock.picking'].browse(values.get('picking_id'))._slotting_linked()
+        target |= self.env['stock.move'].browse(values.get('move_id'))._slotting_pickings()
+        protected = {'move_id', 'picking_id', 'company_id', 'product_id', 'uom_id', 'location_id',
+            'location_dest_id', 'lot_id', 'lot_name', 'owner_id', 'package_id', 'result_package_id', 'quant_id'}
+        if (linked or target) and protected & values.keys():
+            raise AccessError(_('Advisor line identity, ownership and locations cannot be modified.'))
+        if linked and any(p.state in ('done', 'cancel') for p in linked) and {'quantity', 'picked'} & values.keys():
+            raise AccessError(_('Completed relocation quantities cannot be edited.'))
+        with self.env.cr.savepoint():
+            result = super().write(values)
+            linked._slotting_integrity()
+            return result
+
+    def unlink(self):
+        linked = self._slotting_pickings()
+        if linked and any(p.state == 'done' for p in linked):
+            raise AccessError(_('Completed relocation lines cannot be deleted.'))
+        return super().unlink()
+
+    def _action_done(self):
+        linked = self._slotting_pickings()
+        if linked and not _EXECUTION.get():
+            raise AccessError(_('Complete advisor movements through the guarded standard stock move workflow.'))
+        if linked:
+            linked._slotting_integrity(final=True)
+        return super()._action_done()
