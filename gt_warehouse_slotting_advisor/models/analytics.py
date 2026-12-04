@@ -121,8 +121,22 @@ class Run(models.Model):
     def _utc_boundaries(self):
         self.ensure_one()
         tz = pytz.timezone(self.analysis_tz)
-        return tuple(tz.localize(datetime.combine(d, time.min), is_dst=None).astimezone(pytz.UTC).replace(tzinfo=None)
-                     for d in (self.date_start, self.date_end + timedelta(days=1)))
+        def boundary(day):
+            midnight = datetime.combine(day, time.min)
+            # Some zones change clocks at midnight. Start at the earliest real
+            # instant of the civil date, including both occurrences of a fold.
+            # A wholly skipped date has the same boundary as the following date.
+            for minute in range(24 * 60 + 1):
+                local = midnight + timedelta(minutes=minute)
+                try:
+                    return tz.localize(local, is_dst=None).astimezone(pytz.UTC).replace(tzinfo=None)
+                except pytz.AmbiguousTimeError:
+                    return min(tz.localize(local, is_dst=dst).astimezone(pytz.UTC).replace(tzinfo=None)
+                               for dst in (False, True))
+                except pytz.NonExistentTimeError:
+                    continue
+            raise ValidationError(_('The historical local-date boundary could not be resolved. Select a different analysis timezone.'))
+        return tuple(boundary(day) for day in (self.date_start, self.date_end + timedelta(days=1)))
 
     def action_cancel(self):
         self._authorize()

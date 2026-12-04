@@ -1,5 +1,5 @@
 """Phase 2 integration tests using the Phase 1 company, warehouse and role fixtures."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 from unittest.mock import patch
 import hashlib
 import json
@@ -19,6 +19,24 @@ _logger = logging.getLogger(__name__)
 
 @tagged('post_install', '-at_install', 'slotting_phase2')
 class TestAnalytics(SlottingFixture):
+    def test_P6_midnight_fold_counts_both_physical_events(self):
+        run=self.request(date_start='2026-11-01',date_end='2026-11-01',analysis_tz='America/Havana',working_days=1)
+        self.stock(qty=100)
+        for stamp in ['2026-11-01 03:30:00','2026-11-01 04:30:00','2026-11-01 05:30:00']:
+            self.pick(quantities=[1],date=stamp)
+        self.execute(run)
+        self.assertEqual(run.total_events,2)
+        self.assertEqual(run._utc_boundaries(),(datetime(2026,11,1,4),datetime(2026,11,2,5)))
+
+    def test_P6_midnight_gap_uses_first_real_local_instant(self):
+        run=self.request(date_start='2018-11-04',date_end='2018-11-04',analysis_tz='America/Sao_Paulo',working_days=1)
+        self.stock(qty=100)
+        for stamp in ['2018-11-04 02:30:00','2018-11-04 03:30:00']:
+            self.pick(quantities=[1],date=stamp)
+        self.execute(run)
+        self.assertEqual(run.total_events,1)
+        self.assertEqual(run._utc_boundaries(),(datetime(2018,11,4,3),datetime(2018,11,5,2)))
+
     def test_P6_new_analysis_form_keeps_service_outputs_readonly(self):
         policy=self.policy(picking_type_ids=[(6,0,[self.warehouse.out_type_id.id])])
         with Form(self.env['gt.slotting.run'].with_user(self.users['planner']),
