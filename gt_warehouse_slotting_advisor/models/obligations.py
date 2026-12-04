@@ -1,0 +1,119 @@
+"""Read-only standard inbound adapter and per-scenario capacity ledger."""
+from copy import deepcopy
+
+from odoo import models, _
+from odoo.exceptions import AccessError, ValidationError
+
+from .planning_math import deduplicate
+
+
+class Obligations(models.AbstractModel):
+    _name = 'gt.slotting.obligations'
+    _description = 'Pending capacity obligations (no reservations)'
+
+    def _approved_commitments(self, run):
+        # Phase 4 integration hook. There is no genuine approval in Phase 3.
+        return []
+
+    def _collect(self, run):
+        run._authorize()
+        root = run.warehouse_id.view_location_id
+        moves = self.env['stock.move'].search([
+            ('company_id', '=', run.company_id.id), ('state', 'not in', ['done', 'cancel']),
+            ('location_dest_id', 'child_of', root.id)])
+        # Compare counts without elevating any record read: hidden inputs invalidate planning.
+        self.env.flush_all()
+        self.env.cr.execute('''SELECT count(*) FROM stock_move m JOIN stock_location l
+            ON l.id=m.location_dest_id WHERE m.company_id=%s
+            AND m.state NOT IN ('done','cancel') AND l.parent_path LIKE %s''',
+            [run.company_id.id, root.parent_path + '%'])
+        if len(moves) != self.env.cr.fetchone()[0]:
+            raise AccessError(_('Pending inventory access is incomplete.'))
+        lines = self.env['stock.move.line'].search([('move_id', 'in', moves.ids)])
+        self.env.cr.execute('SELECT count(*) FROM stock_move_line WHERE move_id=ANY(%s)', [moves.ids])
+        if len(lines) != self.env.cr.fetchone()[0]:
+            raise AccessError(_('Pending move-line access is incomplete.'))
+        by_move = {}
+        for line in lines:
+            by_move.setdefault(line.move_id.id, []).append(line)
+        result = []
+        for move in moves:
+            represented = 0.0
+            for line in by_move.get(move.id, []):
+                qty = line.quantity_product_uom
+                if qty < 0:
+                    raise ValidationError(_('Negative pending quantities require inventory review.'))
+                if qty > 0:
+                    result.append(dict(key='sml:%s' % line.id, kind='pending', move_id=move.id,
+                        product_id=line.product_id.id, quantity=qty, source_id=line.location_id.id,
+                        destination_id=line.location_dest_id.id,
+                        unsupported=bool(line.result_package_id or line.package_id or line.owner_id)))
+                    represented += qty
+            # A live move's quantity is reserved/picked, NOT already physically received.
+            # Done partials have been split to done moves; remaining demand is on backorders.
+            residual = max(0.0, move.product_qty - represented)
+            if residual:
+                result.append(dict(key='move:%s:residual' % move.id, kind='pending', move_id=move.id,
+                    product_id=move.product_id.id, quantity=residual, source_id=move.location_id.id,
+                    destination_id=move.location_dest_id.id, unsupported=False))
+        return deduplicate(result + self._approved_commitments(run))
+
+
+class Ledger:
+    """Never releases outgoing bin/rack capacity. Same-rack incoming has zero rack delta."""
+
+    def __init__(self, live, profiles, locations, obligations):
+        self.live = deepcopy(live)
+        self.profiles = profiles
+        self.locations = locations
+        self.obligations = []
+        self.unknown_bins = set()
+        self.unknown_racks = set()
+        for obligation in obligations:
+            self.add(obligation)
+
+    def rack_ids(self, location):
+        return {rid for rid, r in self.live['racks'].items()
+                if location in r['measurements']['member_location_ids']}
+
+    def add(self, obligation):
+        self.obligations.append(dict(obligation))
+        dest = obligation['destination_id']
+        source = obligation['source_id']
+        product = obligation['product_id']
+        qty = obligation['quantity']
+        profile = self.profiles.get(product)
+        reliable = profile and profile.readiness == 'ready' and not obligation.get('unsupported')
+        loc = self.locations.get(dest)
+        # Parent destinations cannot be assigned arbitrarily to a leaf. Block all descendants.
+        targets = [dest] if dest in self.live['bins'] else []
+        children = [lid for lid, child in self.locations.items()
+                    if loc and child.parent_path.startswith(loc.parent_path)]
+        if len(children) > 1 or dest not in self.live['bins']:
+            self.unknown_bins.update(children)
+            for lid in children:
+                self.unknown_racks.update(self.rack_ids(lid))
+            return
+        if not reliable:
+            self.unknown_bins.update(targets)
+            self.unknown_racks.update(self.rack_ids(dest))
+            return
+        weight, volume = qty * profile.effective_weight, qty * profile.effective_volume
+        for lid in targets:
+            b = self.live['bins'][lid]
+            b['occupied_weight'] += weight
+            b['occupied_volume'] += volume
+            b['products'][product] = b['products'].get(product, 0) + qty
+            m = b['measurements']
+            for key, delta in [('remaining_weight', weight), ('remaining_volume', volume)]:
+                if m[key] is not None:
+                    m[key] -= delta
+        for rid in self.rack_ids(dest) - self.rack_ids(source):
+            r = self.live['racks'][rid]
+            r['occupied_weight'] += weight
+            if r['measurements']['remaining_weight'] is not None:
+                r['measurements']['remaining_weight'] -= weight
+
+    def reasons(self, destination):
+        return ['UNKNOWN_INBOUND_CAPACITY'] if (destination in self.unknown_bins or
+            self.rack_ids(destination) & self.unknown_racks) else []

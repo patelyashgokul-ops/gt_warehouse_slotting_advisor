@@ -274,7 +274,7 @@ class Measurement(models.AbstractModel):
         profile_map = {p.product_id.id: p for p in profiles}
         return [self._validate_placement(run, live, profile_map, **proposal) for proposal in proposals]
 
-    def _validate_placement(self, run, live, profile_map, product_id, quantity, source_id, destination_id, obligations=None):
+    def _validate_placement(self, run, live, profile_map, product_id, quantity, source_id, destination_id, obligations=None, leaf_ids=None):
         product = self.env['product.product'].with_context(active_test=False).browse(product_id)
         product.check_access('read')
         # Browse each explicitly, including identical-source requests.
@@ -301,7 +301,8 @@ class Measurement(models.AbstractModel):
         dp = self.env['gt.slotting.location.profile'].browse(b['profile_id'])
         if not profile or profile.readiness != 'ready' or not profile.storage_eligible:
             reasons.add('INVALID_PRODUCT_MEASUREMENTS')
-        if not dp or not dp.destination_eligible or dp.readiness != 'ready' or not destination.active or destination.usage != 'internal' or self.env['stock.location'].with_context(active_test=False).search_count([('location_id', '=', destination_id)]):
+        leaf = destination_id in leaf_ids if leaf_ids is not None else not self.env['stock.location'].with_context(active_test=False).search_count([('location_id', '=', destination_id)])
+        if not dp or not dp.destination_eligible or dp.readiness != 'ready' or not destination.active or destination.usage != 'internal' or not leaf:
             reasons.add('INVALID_LOCATION_PROFILE')
         if not b['complete']:
             reasons.add('INCOMPLETE_OCCUPANCY')
