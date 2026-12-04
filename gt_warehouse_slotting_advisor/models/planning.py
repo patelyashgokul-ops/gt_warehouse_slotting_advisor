@@ -297,6 +297,13 @@ class Plan(models.Model):
             sources.add(o['source_id'])
             targets.add(o['destination_id'])
             replay.add(o)
+            remaining = replay.live['bins'][o['destination_id']]['measurements']
+            if any(remaining[k] is None or remaining[k] < -1e-9 for k in ('remaining_volume','remaining_weight')):
+                raise ValidationError(_('Final selected allocations exceed bin capacity.'))
+            for rid in replay.rack_ids(o['destination_id']):
+                rack = replay.live['racks'][rid]
+                if rack['measurements']['remaining_weight'] is None or rack['measurements']['remaining_weight'] < -1e-9:
+                    raise ValidationError(_('Final selected allocations exceed aggregate rack capacity.'))
         currency = run.company_id.currency_id
         selected = [r['selected']['financial'] for r in rows if r['selected']]
         revision = (existing.revision + 1) if existing else 1

@@ -137,12 +137,17 @@ class Ledger:
             r = self.live['racks'][rid]
             increment = weight
             if rid in self.rack_ids(source):
-                coverage_key = (product, source)
-                remaining = self.rack_source_coverage.setdefault(coverage_key,
-                    self.live['skus'].get(coverage_key, {}).get('physical', 0))
-                covered = min(remaining, qty)
-                self.rack_source_coverage[coverage_key] -= covered
-                increment = (qty - covered) * profile.effective_weight
+                if kind == 'simulated':
+                    # Selected full-source stock is verified physical stock already
+                    # included in the rack. Pending demand never releases that load.
+                    increment = 0
+                else:
+                    coverage_key = (product, source)
+                    remaining = self.rack_source_coverage.setdefault(coverage_key,
+                        self.live['skus'].get(coverage_key, {}).get('physical', 0))
+                    covered = min(remaining, qty)
+                    self.rack_source_coverage[coverage_key] -= covered
+                    increment = (qty - covered) * profile.effective_weight
             r['occupied_weight'] += increment
             if r['measurements']['remaining_weight'] is not None:
                 r['measurements']['remaining_weight'] -= increment
