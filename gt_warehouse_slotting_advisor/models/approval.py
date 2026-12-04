@@ -4,6 +4,7 @@ import uuid
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
+from odoo.fields import Domain
 
 from .planning import Protected
 
@@ -141,7 +142,22 @@ class RecommendationApproval(models.Model):
     executed_at = fields.Datetime(copy=False)
     executed_by = fields.Many2one('res.users', ondelete='restrict', copy=False)
     actual_quantity = fields.Float(copy=False)
+    uom_id = fields.Many2one('uom.uom', compute='_compute_review_details')
+    age_days = fields.Integer(compute='_compute_review_details')
+    my_warehouse = fields.Boolean(compute='_compute_review_details', search='_search_my_warehouse')
     audit_ids = fields.One2many('gt.slotting.audit', 'recommendation_id')
+
+    def _compute_review_details(self):
+        for rec in self:
+            rec.uom_id = (rec.snapshot.get('product') or {}).get('uom_id')
+            rec.age_days = max(0, (fields.Datetime.now() - rec.plan_id.generated_at).days)
+            rec.my_warehouse = rec.warehouse_id in self.env.user.slotting_warehouse_ids
+
+    @api.model
+    def _search_my_warehouse(self, operator, value):
+        if operator == 'in':
+            value = True in value
+        return Domain('warehouse_id', 'in' if value else 'not in', self.env.user.slotting_warehouse_ids.ids)
 
     def _workflow_write(self, values):
         # Skip immutable snapshot write override only at private lifecycle call sites.
@@ -384,6 +400,7 @@ class DecisionWizard(models.TransientModel):
     currency_id = fields.Many2one(related='recommendation_id.currency_id', readonly=True)
     net_benefit = fields.Monetary(related='recommendation_id.net_benefit', readonly=True)
     latest_validation = fields.Json(related='recommendation_id.validation_evidence', readonly=True)
+    uom_id = fields.Many2one(related='recommendation_id.uom_id', readonly=True)
 
     def action_apply(self):
         self.ensure_one()
