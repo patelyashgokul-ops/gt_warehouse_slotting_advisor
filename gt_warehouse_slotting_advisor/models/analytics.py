@@ -4,6 +4,7 @@ import logging
 import time as timer
 
 import pytz
+from psycopg2.errors import SerializationFailure, DeadlockDetected
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
@@ -171,6 +172,8 @@ class Run(models.Model):
             # state in the caller's normal transaction. A caller rollback also rolls this back.
             with self.env.cr.savepoint():
                 self._execute()
+        except (SerializationFailure, DeadlockDetected):
+            raise
         except Exception as exc:
             _logger.exception('Slotting run %s failed', self.id)
             super().write({'state': 'failed', 'failure_summary': _('Analysis failed (%s). Review server logs and inventory permissions before creating a new run.') % type(exc).__name__,
@@ -214,7 +217,7 @@ class Run(models.Model):
             ('company_id','=',self.company_id.id),('product_id','in',self.summary_ids.product_id.ids)])
         config['product_profile_ready'] = len(product_profiles.filtered(lambda p:p.readiness=='ready'))
         config['product_profile_total'] = self.total_products
-        config['product_semantics'] = {str(p.id):dict(uom_id=p.uom_id.id,rounding=p.uom_id.rounding,
+        config['product_semantics'] = {str(p.id):dict(uom_id=p.uom_id.id,precision_digits=self.env['decimal.precision'].precision_get('Product Unit'),factor=p.uom_id.factor,
             relative_uom_id=p.uom_id.relative_uom_id.id,relative_factor=p.uom_id.relative_factor) for p in self.summary_ids.product_id}
         config['operation_scope'] = dict(pick_type=self.warehouse_id.pick_type_id.id,pack_type=self.warehouse_id.pack_type_id.id,
             operations=[dict(id=t.id,code=t.code) for t in policy.picking_type_ids])

@@ -48,12 +48,22 @@ class OccupancyReport(models.Model):
     projected_utilization = fields.Float(compute='_compute_report', aggregator=False)
     projected_complete = fields.Boolean(compute='_compute_report')
     capacity_note = fields.Char(compute='_compute_report')
+    volume_capacity_known = fields.Boolean(compute='_compute_report')
+    weight_capacity_known = fields.Boolean(compute='_compute_report')
+    configured_bin = fields.Boolean(compute='_compute_configured_bin',store=True,index=True)
+
+    @api.depends('measurements')
+    def _compute_configured_bin(self):
+        for r in self:
+            r.configured_bin = (r.measurements or {}).get('profile_type') == 'bin'
 
     @api.depends('measurements', 'complete')
     def _compute_report(self):
         for r in self:
             m = r.measurements or {}
             p = m.get('reporting', {})
+            r.volume_capacity_known = m.get('volume_limit') is not None
+            r.weight_capacity_known = m.get('weight_limit') is not None
             for key in ('volume_limit', 'weight_limit', 'remaining_volume', 'remaining_weight', 'volume_utilization', 'weight_utilization'):
                 r[key] = m.get(key) or 0
             r.pending_volume = p.get('pending', {}).get('volume', 0)
@@ -213,7 +223,9 @@ class Dashboard(models.AbstractModel):
         groups = summary._read_group(summary_domain,['abc'],['__count','events:sum'])
         products = sum(n for _,n,_ in groups)
         events = sum(n or 0 for _,_,n in groups)
-        for cls, count, picks in groups:
+        distribution = {cls:(count,picks) for cls,count,picks in groups}
+        for cls in ('a','b','c','unclassified'):
+            count,picks = distribution.get(cls,(0,0))
             result['abc'].append(dict(key=cls,name=cls.upper() if cls != 'unclassified' else _('Unclassified'),
                 products=count,events=picks,product_share=100*count/products if products else None,
                 event_share=100*picks/events if events else None,
@@ -221,6 +233,12 @@ class Dashboard(models.AbstractModel):
         card('products',_('Analyzed product variants'),products,summary._name,summary_domain,_('One summary per distinct product variant in this warehouse analysis.'))
         card('events',_('Physical pick events'),events,summary._name,summary_domain,_('Sum of warehouse product summaries; source-bin repeated totals are excluded.'))
         card('daily_events',_('Physical picks / working day'),events/run.working_days,summary._name,summary_domain,_('Physical pick events divided by the immutable analysis working days.'))
+        bin_domain=[('run_id','=',run.id),('configured_bin','=',True)]
+        card('configured_bins',_('Configured storage bins (snapshot)'),self.env['gt.slotting.occupancy.line'].search_count(bin_domain),'gt.slotting.occupancy.line',bin_domain,_('Configured bin profiles captured at analysis time. Legacy snapshots without profile-type metadata are not included.'))
+        card('configured_racks',_('Configured parent racks (snapshot)'),len(run.rack_ids),'gt.slotting.rack.line',[('run_id','=',run.id)],_('Nonoverlapping configured parent rack snapshots in this analysis.'))
+        fast_domain=rec_domain+[('abc','=','a'),('state','=','recommended'),('workflow_state','in',['pending','deferred'])]
+        fast_products=recs._read_group(fast_domain,[],['product_id:count_distinct'])
+        card('fast_movers',_('Class A variants with proposals'),fast_products[0][0] if fast_products else 0,recs._name,fast_domain,_('Distinct Class A variants with eligible proposed relocations in this revision. Several source-bin proposals can refer to the same product.'))
         workflow = dict(recs._read_group(rec_domain,['workflow_state'],['__count']))
         labels = dict(recs._fields['workflow_state'].selection)
         for key in ('pending','approved','transfer_created','in_progress','completed','stale','deferred','blocked'):
@@ -234,7 +252,7 @@ class Dashboard(models.AbstractModel):
             for readiness, count in counts:
                 card(model+readiness, ('Bins: ' if rel=='occupancy_ids' else 'Racks: ')+dict(self.env[model]._fields['readiness'].selection)[readiness],count,model,
                      [('run_id','=',run.id),('readiness','=',readiness)],_('Physical occupancy at the displayed stock snapshot time; unknown measurements remain incomplete.'))
-        bins = run.occupancy_ids.filtered(lambda b: (b.measurements or {}).get('profile_type') == 'bin')
+        bins = run.occupancy_ids.filtered('configured_bin')
         valid = bins.filtered(lambda b:b.complete and (b.measurements or {}).get('volume_limit',0))
         capacity = sum(b.measurements['volume_limit'] for b in valid)
         result['capacity'] = dict(volume_utilization=100*sum(valid.mapped('occupied_volume'))/capacity if capacity else None,
@@ -280,11 +298,17 @@ class RecommendationCategory(models.Model):
     projected_hours_snapshot = fields.Float(string='Projected labor hours (snapshot)')
     daily_value_snapshot = fields.Float(string='Daily estimated labor value (snapshot)')
     snapshot_metrics_known = fields.Boolean(help='False on legacy rows without independently stored raw portfolio measures.')
+    labor_value = fields.Monetary(currency_field='currency_id',aggregator=False)
+    relocation_cost = fields.Monetary(currency_field='currency_id',aggregator=False)
+    net_benefit = fields.Monetary(currency_field='currency_id',aggregator=False)
 
 
 class PlanActivities(models.Model):
     _name = 'gt.slotting.plan'
     _inherit = ['gt.slotting.plan','mail.thread','mail.activity.mixin']
+    labor_value = fields.Monetary(currency_field='currency_id',aggregator=False)
+    relocation_cost = fields.Monetary(currency_field='currency_id',aggregator=False)
+    net_benefit = fields.Monetary(currency_field='currency_id',aggregator=False)
 
 
 class RunActivities(models.Model):

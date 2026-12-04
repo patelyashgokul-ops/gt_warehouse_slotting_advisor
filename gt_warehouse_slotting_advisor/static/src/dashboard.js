@@ -30,7 +30,7 @@ export class SlottingDashboard extends Component {
     async change(key, event) {
         const value = event.target.value;
         this.filters[key] = key.endsWith("_id") ? Number(value) || false : value || false;
-        const reset = { company_id: ["warehouse_id", "run_id", "plan_id", "category_id"], warehouse_id: ["run_id", "plan_id", "category_id"], run_id: ["plan_id"] };
+        const reset = { company_id: ["warehouse_id", "run_id", "plan_id", "category_id"], warehouse_id: ["run_id", "plan_id", "category_id"], run_id: ["plan_id"], date_start: ["run_id", "plan_id"], date_end: ["run_id", "plan_id"] };
         for (const field of reset[key] || []) delete this.filters[field];
         await this.refresh();
     }

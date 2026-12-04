@@ -56,7 +56,7 @@ class SchedulePolicy(models.Model):
     schedule_monthday = fields.Integer(default=1,string='Day of month (clamped at month end)')
     schedule_timezone = fields.Char(default='UTC',required=True)
     execution_user_id = fields.Many2one('res.users',string='Explicit analysis execution identity')
-    schedule_source_ids = fields.Many2many('stock.location',string='Scheduled physical picking source bins')
+    schedule_source_ids = fields.Many2many('stock.location',string='Scheduled physical picking source bins',check_company=True)
     schedule_generate_plan = fields.Boolean(default=False)
     notify_manager = fields.Boolean(default=False,string='Internal review activities')
     schedule_started_at = fields.Datetime(readonly=True,copy=False)
@@ -74,7 +74,7 @@ class SchedulePolicy(models.Model):
             p.last_success_at = success.completed_at
             p.latest_execution_status = latest.state or _('Never attempted')
             p.latest_failure = latest.failure_summary
-            p.next_execution_at = occurrence_at(fields.Datetime.now(),p.schedule_timezone,p.schedule_frequency,p.schedule_hour,int(p.schedule_weekday),p.schedule_monthday,True) if p.scheduled_analysis else False
+            p.next_execution_at = occurrence_at(fields.Datetime.now(),p.schedule_timezone,p.schedule_frequency,p.schedule_hour,int(p.schedule_weekday),p.schedule_monthday,True) if p.active and p.warehouse_id.active and p.scheduled_analysis else False
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -100,6 +100,8 @@ class SchedulePolicy(models.Model):
                 raise ValidationError(_('Use a valid timezone, hour 0–23 and month day 1–31.'))
             if p.scheduled_analysis:
                 p._execution_environment()
+                if not p.manager_id.active or p.warehouse_id not in p.manager_id.slotting_warehouse_ids:
+                    raise ValidationError(_('Scheduled analysis requires an active responsible manager authorized for this warehouse.'))
                 if not p.schedule_source_ids or any(l.usage != 'internal' or l.company_id != p.company_id or not l.active or not l.parent_path.startswith(p.warehouse_id.lot_stock_id.parent_path) for l in p.schedule_source_ids):
                     raise ValidationError(_('Select active physical collection bins inside this warehouse.'))
 
