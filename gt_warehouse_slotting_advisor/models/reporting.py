@@ -22,7 +22,7 @@ def _export_with_unknowns(records, field_paths, parent, is_toplevel):
         unknown = current._unknown_export_fields() if current else set()
         for index,path in enumerate(field_paths):
             if len(path)==1 and path[0] in unknown:
-                values[index] = _('Not available')
+                values[index] = records.env._('Not available')
         result.append(values)
     return result
 
@@ -341,10 +341,10 @@ class Dashboard(models.AbstractModel):
         issue_model=self.env['gt.slotting.exception']
         issue_labels=dict(issue_model._fields['code'].selection)
         def issue_group(code):
-            if code.startswith(('MISSING_','INVALID_')): return _('Configuration')
-            if code in ('NO_PICK_HISTORY','INSUFFICIENT_PICK_HISTORY'): return _('History coverage')
-            if code in ('NEGATIVE_STOCK','UNKNOWN_PACKAGE_OCCUPANCY','UNKNOWN_PHYSICAL_LOAD','INCOMPLETE_OCCUPANCY','BIN_OVER_CAPACITY','RACK_OVER_CAPACITY'): return _('Inventory data and capacity')
-            return _('Operational restriction')
+            if code.startswith(('MISSING_','INVALID_')): return self.env._('Configuration')
+            if code in ('NO_PICK_HISTORY','INSUFFICIENT_PICK_HISTORY'): return self.env._('History coverage')
+            if code in ('NEGATIVE_STOCK','UNKNOWN_PACKAGE_OCCUPANCY','UNKNOWN_PHYSICAL_LOAD','INCOMPLETE_OCCUPANCY','BIN_OVER_CAPACITY','RACK_OVER_CAPACITY'): return self.env._('Inventory data and capacity')
+            return self.env._('Operational restriction')
         result['issues'] = [dict(code=c,label=issue_labels.get(c,c),group=issue_group(c),count=n,
             action=action('gt.slotting.exception',[('run_id','=',run.id),('code','=',c)]))
             for c,n in issue_model._read_group([('run_id','=',run.id)],['code'],['__count'])]
