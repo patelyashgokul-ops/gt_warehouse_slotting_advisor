@@ -596,6 +596,29 @@ class TestReporting(SlottingFixture):
         self.assertLess(result.normalized_improvement,0)
         self.assertGreater(result.daily_effort_improvement,0)
 
+    def test_historical_category_filter_survives_live_category_removal(self):
+        original=self.env['product.category'].create({'name':'Captured historic category'})
+        self.product.categ_id=original
+        run=self.setup_plan(alternatives=1)
+        self.assertEqual(self.cards(self.dashboard(category_id=original.id))['products'],1)
+        current=self.env['product.category'].create({'name':'Current category'})
+        self.product.categ_id=current
+        original_id=original.id
+        original.unlink()
+        data=self.dashboard(category_id=original_id)
+        self.assertEqual(self.cards(data)['products'],1)
+        self.assertEqual(data['categories'][0]['name'],'Captured historic category')
+        self.assertEqual(data['run_id'],run.id)
+        self.rejects(lambda:self.dashboard(category_id=current.id))
+
+    def test_authorized_archived_warehouse_history_remains_readable(self):
+        run=self.setup_plan(alternatives=1)
+        before=self.dashboard(run_id=run.id)
+        self.warehouse.active=False
+        after=self.dashboard(run_id=run.id)
+        self.assertEqual(self.cards(after)['products'],self.cards(before)['products'])
+        self.assertIn('(archived)',next(w['name'] for w in after['warehouses'] if w['id']==self.warehouse.id))
+
 
 def picking_data(picking):
     return dict(id=picking.id,state=picking.state,date_done=picking.date_done,
