@@ -154,11 +154,22 @@ class SchedulePolicy(models.Model):
         if job and job.state == 'completed':
             return job
         previous = model.search([('policy_id','=',self.id)],order='occurrence desc',limit=1)
-        since = previous.occurrence if previous else self.schedule_started_at
-        if self.schedule_frequency == 'monthly':
-            skipped = max(0,(due.year-since.year)*12+due.month-since.month-1)
+        if previous:
+            since = previous.occurrence
         else:
-            skipped = max(0,(due-since).days//(7 if self.schedule_frequency=='weekly' else 1)-1)
+            since = occurrence_at(self.schedule_started_at,self.schedule_timezone,self.schedule_frequency,
+                self.schedule_hour,int(self.schedule_weekday),self.schedule_monthday)
+            if since < self.schedule_started_at:
+                since = occurrence_at(self.schedule_started_at,self.schedule_timezone,self.schedule_frequency,
+                    self.schedule_hour,int(self.schedule_weekday),self.schedule_monthday,True)
+        tz=pytz.timezone(self.schedule_timezone)
+        since_day=pytz.UTC.localize(since).astimezone(tz).date()
+        due_day=pytz.UTC.localize(due).astimezone(tz).date()
+        if self.schedule_frequency == 'monthly':
+            gaps=(due_day.year-since_day.year)*12+due_day.month-since_day.month
+        else:
+            gaps=(due_day-since_day).days//(7 if self.schedule_frequency=='weekly' else 1)
+        skipped=max(0,gaps-(1 if previous else 0))
         if not job:
             # Narrow append-only bookkeeping. No business records or stock are elevated.
             job = model._record(dict(policy_id=self.id,company_id=self.company_id.id,warehouse_id=self.warehouse_id.id,

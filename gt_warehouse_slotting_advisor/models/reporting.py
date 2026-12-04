@@ -215,7 +215,7 @@ class Dashboard(models.AbstractModel):
         company = self.env['res.company'].browse(f.get('company_id')) if f.get('company_id') else self.env.company
         if company not in companies:
             raise AccessError(_('Company is outside your authorized scope.'))
-        warehouses = self.env.user.slotting_warehouse_ids.filtered(lambda w: w.active and w.company_id == company)
+        warehouses = self.env.user.with_context(active_test=False).slotting_warehouse_ids.filtered(lambda w: w.company_id == company)
         warehouses.check_access('read')
         latest = self.env['gt.slotting.run'].search([('company_id','=',company.id),('warehouse_id','in',warehouses.ids),
             ('state','=','completed')],order='finished_at desc,id desc',limit=1)
@@ -264,7 +264,7 @@ class Dashboard(models.AbstractModel):
             category.check_access('read')
         result = dict(company_id=company.id, warehouse_id=warehouse.id or False, run_id=run.id or False,
             plan_id=plan.id or False, companies=[dict(id=c.id,name=c.name) for c in companies],
-            warehouses=[dict(id=w.id,name=w.name) for w in warehouses],
+            warehouses=[dict(id=w.id,name=w.name if w.active else _('%s (archived)') % w.name) for w in warehouses],
             runs=[dict(id=r.id,name=r.name) for r in runs], plans=[dict(id=p.id,name=p.name) for p in plans],
             empty=not bool(run), kpis=[], abc=[], top_products=[], issues=[], financial=None,
             analysis_at=fields.Datetime.to_string(run.finished_at) if run else None,

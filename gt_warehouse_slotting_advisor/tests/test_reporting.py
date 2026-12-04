@@ -408,7 +408,7 @@ class TestReporting(SlottingFixture):
         with self.cr.savepoint() as sp:
             job=policy._scheduled_occurrence(now)
             self.assertEqual(job.state,'completed')
-            self.assertEqual(job.skipped_occurrences,2)
+            self.assertEqual(job.skipped_occurrences,3)
             sp.rollback()
         self.env.invalidate_all()
         self.assertFalse(self.env['gt.slotting.schedule.execution'].search([('policy_id','=',policy.id)]))
