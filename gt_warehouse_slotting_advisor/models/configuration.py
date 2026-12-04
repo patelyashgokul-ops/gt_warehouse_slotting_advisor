@@ -1,0 +1,199 @@
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, ValidationError
+
+
+class Configuration(models.AbstractModel):
+    _name = 'gt.slotting.configuration'
+    _description = 'Slotting configuration security'
+    _check_company_auto = True
+
+    company_id = fields.Many2one('res.company', required=True, default=lambda s: s.env.company, index=True)
+    active = fields.Boolean(default=True)
+    notes = fields.Text()
+
+    def _authorize(self):
+        if not self.env.su and not self.env.user.has_group('gt_warehouse_slotting_advisor.group_manager'):
+            raise AccessError(_('Only a Slotting Manager may change configuration.'))
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        self._authorize()
+        records = super().create(vals_list)
+        records._validate_configuration()
+        return records
+
+    def write(self, vals):
+        self._authorize()
+        result = super().write(vals)
+        self._validate_configuration()
+        return result
+
+    def unlink(self):
+        self._authorize()
+        return super().unlink()
+
+    def _validate_configuration(self):
+        for r in self:
+            if not self.env.su and r.company_id not in self.env.companies:
+                raise AccessError(_('Company is outside your allowed companies.'))
+            if 'warehouse_id' in r._fields and not self.env.su and r.warehouse_id not in self.env.user.slotting_warehouse_ids:
+                raise AccessError(_('Warehouse is outside your assigned advisor scope.'))
+            if 'warehouse_id' in r._fields and r.warehouse_id.company_id != r.company_id:
+                raise ValidationError(_('Warehouse and company must match.'))
+        self._check_company()
+
+    def _unique_active(self, field):
+        # Serialize configuration changes per company, including concurrent imports.
+        for r in self:
+            self.env.cr.execute('SELECT id FROM res_company WHERE id = %s FOR UPDATE', [r.company_id.id])
+            if r.active and self.with_context(active_test=False).search_count([
+                ('id', '!=', r.id), ('active', '=', True), ('company_id', '=', r.company_id.id),
+                (field, '=', r[field].id)]):
+                raise ValidationError(_('An active profile already exists for this company and resource.'))
+
+
+class Policy(models.Model):
+    _name = 'gt.slotting.policy'
+    _inherit = ['gt.slotting.configuration']
+    _description = 'Warehouse slotting policy'
+
+    name = fields.Char(required=True)
+    warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True)
+    picking_type_ids = fields.Many2many('stock.picking.type', string='Physical pick operation types', check_company=True, required=True)
+    lookback_days = fields.Integer(default=90, required=True)
+    analysis_working_days = fields.Integer(default=65, required=True)
+    projection_working_days = fields.Integer(default=250, required=True)
+    abc_a = fields.Float(default=80, required=True, string='A cumulative threshold (%)')
+    abc_b = fields.Float(default=95, required=True, string='B cumulative threshold (%)')
+    candidate_count = fields.Integer(default=3, required=True)
+    minimum_benefit = fields.Monetary(default=1, currency_field='currency_id')
+    maximum_payback_days = fields.Float(default=90)
+    hourly_labor_cost = fields.Monetary(currency_field='currency_id')
+    relocation_minutes = fields.Float(default=10)
+    additional_expense = fields.Monetary(currency_field='currency_id')
+    currency_id = fields.Many2one(related='company_id.currency_id', readonly=True)
+    manager_id = fields.Many2one('res.users', required=True, default=lambda s: s.env.user, check_company=True)
+    scheduled_analysis = fields.Boolean(default=False, help='Scheduling is not available in Phase 1.')
+
+    @api.constrains('company_id','warehouse_id','active','picking_type_ids','lookback_days','analysis_working_days','projection_working_days','abc_a','abc_b','candidate_count','minimum_benefit','maximum_payback_days','hourly_labor_cost','relocation_minutes','additional_expense','scheduled_analysis','manager_id')
+    def _validate_configuration(self):
+        super()._validate_configuration()
+        self._unique_active('warehouse_id')
+        for r in self:
+            if not (0 < r.abc_a < r.abc_b < 100):
+                raise ValidationError(_('ABC thresholds must satisfy 0 < A < B < 100.'))
+            if min(r.lookback_days,r.analysis_working_days,r.projection_working_days) <= 0 or r.analysis_working_days > r.lookback_days:
+                raise ValidationError(_('Working days must be positive and analysis working days cannot exceed lookback days.'))
+            if not 1 <= r.candidate_count <= 3 or r.minimum_benefit <= 0 or r.maximum_payback_days <= 0 or min(r.hourly_labor_cost,r.relocation_minutes,r.additional_expense) < 0:
+                raise ValidationError(_('Invalid financial assumptions or candidate count.'))
+            if not r.picking_type_ids or any(t.warehouse_id != r.warehouse_id or t.company_id != r.company_id for t in r.picking_type_ids):
+                raise ValidationError(_('Select physical operation types belonging to this warehouse.'))
+            if not r.manager_id.has_group('gt_warehouse_slotting_advisor.group_manager') or r.company_id not in r.manager_id.company_ids:
+                raise ValidationError(_('Responsible manager must be a Slotting Manager authorized for this company.'))
+            if r.scheduled_analysis:
+                raise ValidationError(_('Scheduled analysis is unavailable in Phase 1.'))
+
+
+class LocationProfile(models.Model):
+    _name = 'gt.slotting.location.profile'
+    _inherit = ['gt.slotting.configuration']
+    _description = 'Rack and bin profile'
+    _rec_name = 'location_id'
+
+    warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True)
+    location_id = fields.Many2one('stock.location', required=True, check_company=True)
+    profile_type = fields.Selection([('rack','Rack'),('bin','Bin')], required=True, default='bin')
+    rack_id = fields.Many2one('gt.slotting.location.profile', check_company=True)
+    destination_eligible = fields.Boolean()
+    accessibility = fields.Selection([('easy','Easy'),('normal','Normal'),('difficult','Difficult'),('unknown','Unknown')], default='unknown', required=True)
+    access_seconds = fields.Float(string='Access seconds per pick')
+    length = fields.Float(string='Usable length (m)')
+    width = fields.Float(string='Usable width (m)')
+    height = fields.Float(string='Usable height (m)')
+    volume = fields.Float(string='Usable volume (m³)')
+    max_weight = fields.Float(string='Supported gross load (kg)')
+    category_ids = fields.Many2many('product.category', string='Allowed product categories')
+    mixing_policy = fields.Selection([('single','Single SKU'),('mixed','Mixed SKUs')], default='single', required=True)
+    readiness = fields.Selection([('incomplete','Incomplete'),('ready','Ready')], compute='_compute_readiness')
+
+    @api.depends('length','width','height','volume','max_weight','accessibility','access_seconds')
+    def _compute_readiness(self):
+        for r in self:
+            r.readiness = 'ready' if min(r.length,r.width,r.height,r.volume,r.max_weight,r.access_seconds)>0 and r.accessibility != 'unknown' else 'incomplete'
+
+    @api.constrains('company_id','warehouse_id','location_id','profile_type','rack_id','destination_eligible','active','length','width','height','volume','max_weight','access_seconds','accessibility')
+    def _validate_configuration(self):
+        super()._validate_configuration()
+        self._unique_active('location_id')
+        for r in self:
+            loc = r.location_id
+            if loc.company_id != r.company_id or not loc.parent_path or not r.warehouse_id.view_location_id.id in [int(x) for x in loc.parent_path.split('/') if x]:
+                raise ValidationError(_('Location must explicitly belong to this company and warehouse hierarchy.'))
+            if min(r.length,r.width,r.height,r.volume,r.max_weight,r.access_seconds)<0 or (min(r.length,r.width,r.height)>0 and r.volume > r.length*r.width*r.height+1e-9):
+                raise ValidationError(_('Measurements must be nonnegative and usable volume cannot exceed dimensions.'))
+            if r.profile_type == 'rack' and (loc.usage not in ('view','internal') or r.rack_id or r.destination_eligible):
+                raise ValidationError(_('Racks must be internal or view parents and cannot be destinations or rack members.'))
+            if r.profile_type == 'bin' and loc.usage != 'internal':
+                raise ValidationError(_('Bins must be internal locations.'))
+            if r.destination_eligible and (not r.active or not loc.active or self.env['stock.location'].with_context(active_test=False).search_count([('location_id','=',loc.id)]) or r.readiness != 'ready'):
+                raise ValidationError(_('Eligible destinations must be active, complete leaf bins.'))
+            if r.rack_id and (not r.rack_id.active or r.rack_id.profile_type != 'rack' or r.rack_id.warehouse_id != r.warehouse_id or r.rack_id.company_id != r.company_id or r.rack_id.location_id == loc or not loc.parent_path.startswith(r.rack_id.location_id.parent_path)):
+                raise ValidationError(_('Rack membership must follow the same warehouse location hierarchy.'))
+            if r.active and r.profile_type == 'rack':
+                for other in self.search([('active','=',True),('profile_type','=','rack'),('id','!=',r.id),('warehouse_id','=',r.warehouse_id.id)]):
+                    if loc.parent_path.startswith(other.location_id.parent_path) or other.location_id.parent_path.startswith(loc.parent_path):
+                        raise ValidationError(_('Configured racks cannot overlap.'))
+            members = self.search([('rack_id','=',r.id),('active','=',True)])
+            if members and (not r.active or r.profile_type != 'rack'):
+                raise ValidationError(_('Remove active rack memberships before changing this rack.'))
+
+
+class ProductProfile(models.Model):
+    _name = 'gt.slotting.product.profile'
+    _inherit = ['gt.slotting.configuration']
+    _description = 'Product variant physical profile'
+    _rec_name = 'product_id'
+
+    product_id = fields.Many2one('product.product', required=True, check_company=True)
+    storage_eligible = fields.Boolean()
+    length = fields.Float(string='Unit length (m)')
+    width = fields.Float(string='Unit width (m)')
+    height = fields.Float(string='Unit height (m)')
+    weight = fields.Float(string='Unit weight override (kg)', help='Explicit company-specific measurement per inventory unit.')
+    volume = fields.Float(string='Unit volume override (m³)')
+    measurement_source = fields.Char()
+    storage_requirement = fields.Selection([('ordinary','Ordinary'),('special','Special / unsupported'),('unknown','Unknown')], default='unknown', required=True)
+    reviewed_date = fields.Date()
+    readiness = fields.Selection([('incomplete','Incomplete'),('ready','Ready')], compute='_compute_readiness')
+
+    @api.depends('length','width','height','weight','volume','measurement_source','storage_requirement','reviewed_date')
+    def _compute_readiness(self):
+        for r in self:
+            r.readiness = 'ready' if min(r.length,r.width,r.height,r.weight,r.volume)>0 and r.measurement_source and r.reviewed_date and r.storage_requirement == 'ordinary' else 'incomplete'
+
+    @api.constrains('company_id','product_id','active','length','width','height','weight','volume','storage_eligible','measurement_source','reviewed_date','storage_requirement')
+    def _validate_configuration(self):
+        super()._validate_configuration()
+        self._unique_active('product_id')
+        for r in self:
+            if min(r.length,r.width,r.height,r.weight,r.volume)<0 or (min(r.length,r.width,r.height)>0 and r.volume > r.length*r.width*r.height+1e-9):
+                raise ValidationError(_('Measurements must be nonnegative and volume cannot exceed fixed-orientation dimensions.'))
+            if r.storage_eligible and r.readiness != 'ready':
+                raise ValidationError(_('Storage eligibility requires complete reviewed ordinary-storage measurements.'))
+
+
+class SlottingUserScope(models.Model):
+    _inherit = 'res.users'
+
+    slotting_warehouse_ids = fields.Many2many('stock.warehouse', string='Authorized slotting warehouses', help='Explicit advisor scope; does not grant standard stock permissions.')
+
+    def write(self, vals):
+        if 'slotting_warehouse_ids' in vals and not self.env.su and not self.env.user.has_group('base.group_system'):
+            raise AccessError(_('Only administrators may assign warehouse scope.'))
+        return super().write(vals)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if any('slotting_warehouse_ids' in vals for vals in vals_list) and not self.env.su and not self.env.user.has_group('base.group_system'):
+            raise AccessError(_('Only administrators may assign warehouse scope.'))
+        return super().create(vals_list)
