@@ -14,6 +14,7 @@ from odoo.exceptions import AccessError, ValidationError
 _SERVICE = ContextVar('slotting_stock_service', default=False)
 _EXECUTION = ContextVar('slotting_stock_execution', default=False)
 _CANCELLATION = ContextVar('slotting_stock_cancellation', default=False)
+_CREATION = ContextVar('slotting_relocation_creation', default=None)
 
 
 @contextmanager
@@ -33,6 +34,18 @@ def cancellation_service():
             yield
     finally:
         _CANCELLATION.reset(token)
+
+
+@contextmanager
+def relocation_creation(rec):
+    # Technical native workflow access must never authorize new advisor links.
+    rec._decision_authorize()
+    token = _CREATION.set((rec.id, rec.commitment_id.id))
+    try:
+        with stock_service():
+            yield
+    finally:
+        _CREATION.reset(token)
 
 
 class WarehouseFenceField(models.Model):
@@ -335,17 +348,19 @@ class Picking(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if not _SERVICE.get() and any(v.get('slotting_recommendation_id') or v.get('slotting_commitment_id')
-                or self.env.context.get('default_slotting_recommendation_id') or self.env.context.get('default_slotting_commitment_id') for v in vals_list):
-            raise AccessError(_('Advisor linkage is created only by manager approval services.'))
+        for values in vals_list:
+            pair = (values.get('slotting_recommendation_id',self.env.context.get('default_slotting_recommendation_id')),
+                values.get('slotting_commitment_id',self.env.context.get('default_slotting_commitment_id')))
+            if any(pair) and pair != _CREATION.get():
+                raise AccessError(_('Advisor linkage is created only by manager approval services.'))
         return super().create(vals_list)
 
     def write(self, values):
         linked = self._slotting_linked()
         if not linked and not {'slotting_recommendation_id','slotting_commitment_id'} & values.keys():
             return super().write(values)
-        if not _SERVICE.get() and ({'slotting_recommendation_id', 'slotting_commitment_id'} & values.keys()
-                or linked and {'company_id', 'picking_type_id', 'location_id', 'location_dest_id', 'backorder_id', 'state'} & values.keys()):
+        if ({'slotting_recommendation_id', 'slotting_commitment_id'} & values.keys()
+                or not _SERVICE.get() and linked and {'company_id', 'picking_type_id', 'location_id', 'location_dest_id', 'backorder_id', 'state'} & values.keys()):
             raise AccessError(_('Approved transfer identity and workflow cannot be assigned directly.'))
         with self.env.cr.savepoint():
             result = super().write(values)

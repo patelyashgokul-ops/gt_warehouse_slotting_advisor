@@ -400,6 +400,15 @@ class TestApproval(SlottingFixture):
             picking_type_id=self.warehouse.int_type_id.id,location_id=self.bin.id,location_dest_id=self.destination.id)))
         self.rejects(lambda:(picking.move_ids | self.env['stock.move']).write({'product_uom_qty':1}))
         self.assertEqual(len(picking.move_ids),1)
+        from ..models.stock_execution import stock_service
+        with stock_service():
+            # Simulate a nested ordinary native workflow. Its technical state
+            # capability must not authorize caller-supplied advisor defaults.
+            self.rejects(lambda:self.env['stock.picking'].with_user(self.users['operator']).with_context(
+                default_slotting_recommendation_id=rec.id,default_slotting_commitment_id=rec.commitment_id.id).create(dict(
+                    picking_type_id=self.warehouse.int_type_id.id,company_id=self.company.id,
+                    location_id=self.bin.id,location_dest_id=self.destination.id)))
+            self.rejects(lambda:picking.write({'slotting_recommendation_id':False}))
 
     def test_P4_T093_T098_backorder_and_uom_integrity(self):
         rec,picking=self.transfer()

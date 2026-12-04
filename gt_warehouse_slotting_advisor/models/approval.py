@@ -311,8 +311,8 @@ class RecommendationApproval(models.Model):
             if not picking_type.active or picking_type.code != 'internal' or picking_type.warehouse_id != self.warehouse_id or picking_type.company_id != self.company_id:
                 raise ValidationError(_('Configure a valid warehouse internal operation type.'))
             # No elevation: the manager also needs standard Inventory create rights.
-            from .stock_execution import stock_service
-            with stock_service():
+            from .stock_execution import relocation_creation
+            with relocation_creation(self):
                 try:
                     picking = self.env['stock.picking'].with_context({}, allowed_company_ids=self.env.companies.ids).create(dict(
                         company_id=self.company_id.id, picking_type_id=picking_type.id,
