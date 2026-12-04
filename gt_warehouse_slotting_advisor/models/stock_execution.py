@@ -318,6 +318,10 @@ class Picking(models.Model):
             previous = rec.workflow_state
             state = picking.state
             if state == 'done':
+                # Native picking completion records date_done after completing its
+                # moves. Do not manufacture a timestamp during the move hook.
+                if not picking.date_done:
+                    continue
                 picking._slotting_integrity(done=True)
                 target, event = 'completed', 'TRANSFER_COMPLETED'
                 if rec.commitment_id.state != 'fulfilled':
@@ -340,7 +344,7 @@ class Picking(models.Model):
             if previous != target:
                 values = {'workflow_state': target}
                 if target == 'completed':
-                    values.update(executed_at=picking.date_done or fields.Datetime.now(), executed_by=self.env.uid,
+                    values.update(executed_at=picking.date_done, executed_by=self.env.uid,
                         actual_quantity=sum(picking.move_line_ids.mapped('quantity_product_uom')))
                     rec._clear_review_activities()
                 rec._workflow_write(values)
@@ -394,6 +398,17 @@ class Picking(models.Model):
                 raise ValidationError(_('Record the complete approved quantity before validating.'))
         with self.env.cr.savepoint(), stock_service():
             return super().button_validate()
+
+    def _action_done(self):
+        linked = self._slotting_linked()
+        if not linked:
+            return super()._action_done()
+        with self.env.cr.savepoint(), stock_service():
+            result = super()._action_done()
+            # The authoritative native timestamp now exists. Synchronize in the
+            # same transaction so stock, commitments and reporting agree.
+            linked._slotting_sync()
+            return result
 
     def action_cancel(self):
         linked = self._slotting_linked()

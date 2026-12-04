@@ -611,6 +611,30 @@ class TestReporting(SlottingFixture):
         self.assertEqual(data['run_id'],run.id)
         self.rejects(lambda:self.dashboard(category_id=current.id))
 
+    def test_completion_timestamp_uses_native_picking_clock(self):
+        rec, picking = self.transfer()
+        picking.action_confirm()
+        picking.action_assign()
+        picking.move_ids.picked = True
+        tick = datetime(2026, 12, 1, 12)
+
+        def advancing_clock(*args):
+            nonlocal tick
+            tick += timedelta(seconds=1)
+            return tick
+
+        # Crossing a second between native move and picking completion must not
+        # leave an earlier invented advisor timestamp or duplicate audit events.
+        with patch.object(fields.Datetime, 'now', side_effect=advancing_clock):
+            picking.button_validate()
+        self.env.flush_all()
+        self.env.invalidate_all()
+        self.assertEqual(rec.workflow_state, 'completed')
+        self.assertEqual(rec.executed_at, picking.date_done)
+        self.assertEqual(rec.actual_quantity, rec.quantity)
+        self.assertEqual(rec.commitment_id.state, 'fulfilled')
+        self.assertEqual(self.cards(self.dashboard(run_id=rec.plan_id.run_id.id))['completed'], 1)
+
     def test_authorized_archived_warehouse_history_remains_readable(self):
         run=self.setup_plan(alternatives=1)
         before=self.dashboard(run_id=run.id)
