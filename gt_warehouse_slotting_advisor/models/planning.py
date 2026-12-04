@@ -110,7 +110,7 @@ class Plan(models.Model):
         measurement = self.env['gt.slotting.measurement']
         live = measurement._measure(run, locations)
         obligations = self.env['gt.slotting.obligations']._collect(run)
-        products = {p for p, loc in live['skus']} | {o['product_id'] for o in obligations}
+        products = {p for p, loc in live['skus']} | {o['product_id'] for o in obligations} | set(run.velocity_ids.product_id.ids)
         pp = {p.product_id.id: p for p in self.env['gt.slotting.product.profile'].search([
             ('company_id', '=', run.company_id.id), ('product_id', 'in', list(products))])}
         profiles = self.env['gt.slotting.location.profile'].search([
@@ -122,7 +122,7 @@ class Plan(models.Model):
         history = {(h.product_id.id, h.location_id.id): h for h in run.velocity_ids}
         historical_stock = {o.location_id.id: (o.measurements or {}).get('stock_quantities', {}) for o in run.occupancy_ids}
         ledger = Ledger(live, pp, locmap, obligations)
-        source_keys = sorted(live['skus'])
+        source_keys = sorted(set(live['skus']) | set(history))
         best_access = min([p.access_seconds for p in destinations], default=0)
 
         def priority(key):
@@ -134,7 +134,8 @@ class Plan(models.Model):
         incoming, outgoing = set(), set()
         for priority_number, key in enumerate(sorted(source_keys, key=priority), 1):
             product_id, source_id = key
-            sku = live['skus'][key]
+            sku = live['skus'].get(key, dict(physical=0, reserved=0, unsupported=0,
+                executable=0, quant_ids=[], reasons=['SOURCE_QUANTITY_UNAVAILABLE']))
             h, sp = history.get(key), lp.get(source_id)
             codes = [SOURCE_CODES.get(c, c) for c in sku['reasons']]
             warnings = []
@@ -389,6 +390,7 @@ class Candidate(models.Model):
     _destination_unique = models.Constraint('UNIQUE(recommendation_id,destination_id)', 'Duplicate destination.')
     _rank_unique = models.Constraint('UNIQUE(recommendation_id,rank)', 'Duplicate candidate rank.')
     _rank_range = models.Constraint('CHECK(rank BETWEEN 1 AND 3)', 'At most three ranked alternatives.')
+    _selected_rank = models.Constraint('CHECK(rank BETWEEN 1 AND 3)', 'Selected alternatives must have a valid rank.')
     _selected_unique = models.UniqueIndex('(recommendation_id) WHERE selected IS TRUE', 'Only one selected destination is allowed.')
 
     def action_evaluate_revision(self):
