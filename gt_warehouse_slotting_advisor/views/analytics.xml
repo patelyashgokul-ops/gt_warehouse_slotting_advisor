@@ -183,7 +183,7 @@
         <field name="complete" />
         <field name="readiness" />
         <field name="product_count" />
-        <field name="measurements" />
+        <field name="measurements" groups="base.group_no_one" />
       </list>
     </field>
   </record>
@@ -218,7 +218,7 @@
             <field name="complete" readonly="1" />
             <field name="readiness" readonly="1" />
             <field name="product_count" readonly="1" />
-            <field name="measurements" readonly="1" />
+            <field name="measurements" groups="base.group_no_one" readonly="1" />
           </group>
         </sheet>
       </form>
@@ -244,7 +244,7 @@
         <field name="occupied_weight" sum="" />
         <field name="complete" />
         <field name="readiness" />
-        <field name="measurements" />
+        <field name="measurements" groups="base.group_no_one" />
       </list>
     </field>
   </record>
@@ -277,7 +277,7 @@
             <field name="occupied_weight" readonly="1" />
             <field name="complete" readonly="1" />
             <field name="readiness" readonly="1" />
-            <field name="measurements" readonly="1" />
+            <field name="measurements" groups="base.group_no_one" readonly="1" />
           </group>
         </sheet>
       </form>
@@ -409,8 +409,8 @@
             <field name="blocking_count" readonly="1" />
             <field name="warning_count" readonly="1" />
             <field name="failure_summary" readonly="1" />
-            <field name="configuration" readonly="1" />
-            <field name="source_scope" readonly="1" />
+            <field name="configuration" groups="base.group_no_one" readonly="1" />
+            <field name="source_scope" groups="base.group_no_one" readonly="1" />
           </group>
           <notebook>
             <page string="Warehouse Products">

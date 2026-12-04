@@ -7,7 +7,7 @@ from odoo.exceptions import ValidationError
 
 
 def create_demo(env):
-    if not env.su or not env.cr.dbname.startswith(('gt_slotting_p2_demo_', 'gt_slotting_p3_demo_', 'gt_slotting_p4_', 'gt_slotting_p5_')):
+    if not env.su or not env.cr.dbname.startswith(('gt_slotting_p2_demo_', 'gt_slotting_p3_demo_', 'gt_slotting_p4_', 'gt_slotting_p5_', 'gt_slotting_p6_')):
         raise ValidationError('This fixture requires an explicitly named disposable gt_slotting_p2_demo_*, gt_slotting_p3_demo_* or gt_slotting_p4_* database in a superuser shell.')
     company = env['res.company'].create({'name': 'Isolated Phase 2 Slotting Demo'})
     local = env(context=dict(env.context, allowed_company_ids=[company.id]))

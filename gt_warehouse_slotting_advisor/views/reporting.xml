@@ -356,7 +356,7 @@
             <field name="warnings" />
             <field name="recommendation_ids" />
             <field name="line_ids" />
-            <field name="snapshot" />
+            <field name="snapshot" groups="base.group_no_one" />
           </group>
         </sheet>
       </form>

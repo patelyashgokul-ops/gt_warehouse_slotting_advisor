@@ -53,7 +53,7 @@
           <field name="evaluated_candidates" />
           <field name="data_quality" />
           <field name="recommendation_ids" />
-          <field name="snapshot" string="Protected calculation inputs and results" />
+          <field name="snapshot" groups="base.group_no_one" string="Protected calculation inputs and results" />
         </sheet>
       </form>
     </field>
@@ -149,7 +149,7 @@
           </group>
           <field name="reason" />
           <field name="candidate_ids" />
-          <field name="snapshot" string="Protected calculation inputs and results" />
+          <field name="snapshot" groups="base.group_no_one" string="Protected calculation inputs and results" />
         </sheet>
       </form>
     </field>
@@ -222,7 +222,7 @@
             <field name="currency_id" />
             <field name="calculation_version" />
           </group>
-          <field name="snapshot" string="Protected calculation inputs and results" />
+          <field name="snapshot" groups="base.group_no_one" string="Protected calculation inputs and results" />
         </sheet>
       </form>
     </field>
