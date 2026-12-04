@@ -356,6 +356,7 @@ class TestReporting(SlottingFixture):
         self.rejects(lambda:report.with_user(self.users['operator'])._get_report_values([own.id]))
         html=self.env['ir.actions.report'].with_user(viewer)._render_qweb_html('gt_warehouse_slotting_advisor.warehouse_summary',[own.id])[0]
         self.assertIn(b'Estimated Warehouse Improvement Summary',html)
+        self.assertIn(b'One summary per distinct product variant',html)
         _logger.info('P5_EXPORT_SECURITY authorized=%s denied_company=%s printable_bytes=%s',own.id,run.company_id.id,len(html))
 
     def test_P5_T013_T015_T033_T044_lifecycle_financial_partition(self):
