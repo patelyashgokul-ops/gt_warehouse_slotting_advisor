@@ -1,0 +1,18 @@
+.o_slotting_dashboard {
+    background: #f4f6fa; color: #172a46; padding: clamp(16px, 3vw, 36px);
+    header { margin-bottom: 24px; h1 {font-size: 28px; font-weight: 650; margin: 6px 0;} p {color:#526278;} }
+    .wsa_eyebrow {font-size: 11px; letter-spacing: 1.4px; color:#3156a0; font-weight:700;}
+    .wsa_filters {display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:14px; background:white; padding:20px; border:1px solid #dce3ed; border-radius:12px; label {font-weight:600; font-size:12px;} select,input {margin-top:6px;} }
+    .wsa_freshness {font-size:12px; color:#526278; margin:14px 0 22px;}
+    .wsa_tabs {display:flex; gap:10px; margin-bottom:16px;}
+    .wsa_cards {display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px; margin-bottom:24px;}
+    .wsa_card {border:1px solid #dce3ed; border-radius:12px; background:white; padding:20px; text-align:left; color:#172a46; display:flex;flex-direction:column;gap:8px; strong {font-size:30px;color:#2857bc;} small {font-size:11px;color:#526278;} &:hover {border-color:#2857bc;box-shadow:0 3px 14px #172a4610;} }
+    .wsa_columns {display:grid;grid-template-columns:1fr 1fr; gap:20px;}
+    .wsa_panel {background:white; border:1px solid #dce3ed;border-radius:12px;padding:22px;margin-bottom:22px; h2 {font-size:18px;font-weight:650;} p {color:#526278;font-size:13px;} }
+    .wsa_chartrow {display:grid;grid-template-columns:95px 1fr 120px;gap:10px;width:100%;border:0;background:white;padding:12px 0;align-items:center;text-align:left;color:#172a46;}
+    .wsa_track {background:#edf1f8;border-radius:5px;height:12px;overflow:hidden;} .wsa_bar {background:#315fc4;display:block;height:100%;border-radius:5px;}
+    .wsa_issues {display:flex;flex-wrap:wrap;gap:10px;}
+    button:focus-visible,select:focus-visible,input:focus-visible {outline:3px solid #e28b24;outline-offset:3px;}
+    @media(max-width:900px) {.wsa_columns {grid-template-columns:1fr;}}
+    @media(max-width:500px) {.wsa_chartrow {grid-template-columns:80px 1fr 90px;} .wsa_panel{padding:14px;} }
+}

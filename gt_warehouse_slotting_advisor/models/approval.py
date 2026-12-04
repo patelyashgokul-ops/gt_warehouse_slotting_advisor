@@ -181,16 +181,21 @@ class RecommendationApproval(models.Model):
         return self.env['gt.slotting.audit']._emit(self, event, previous, reason, data, actor)
 
     def _review_activity(self, summary, deadline=None):
+        if not self.plan_id.run_id.policy_id.notify_manager:
+            return
         manager = self.plan_id.run_id.policy_id.manager_id
         if (not manager or not manager.has_group('gt_warehouse_slotting_advisor.group_manager')
                 or self.company_id not in manager.company_ids or self.warehouse_id not in manager.slotting_warehouse_ids):
             return
         todo = self.env.ref('mail.mail_activity_data_todo')
-        existing = self.env['mail.activity'].sudo().search([('res_model','=','gt.slotting.recommendation'),
-            ('res_id','=',self.id),('activity_type_id','=',todo.id),('user_id','=',manager.id),('summary','=',summary)],limit=1)
+        # Summarize newly generated proposals once per revision. Workflow decisions
+        # retain individual activities with an exact record/deadline.
+        target = self.plan_id if summary == 'Slotting recommendation awaits approval' else self
+        existing = self.env['mail.activity'].sudo().search([('res_model','=',target._name),
+            ('res_id','=',target.id),('activity_type_id','=',todo.id),('user_id','=',manager.id),('summary','=',summary)],limit=1)
         if not existing:
             # Generic operational text only; never put financial assumptions in notifications.
-            self.sudo().activity_schedule('mail.mail_activity_data_todo', user_id=manager.id,
+            target.sudo().with_context({}).activity_schedule('mail.mail_activity_data_todo', user_id=manager.id,
                 summary=summary, date_deadline=deadline or fields.Date.today())
 
     def _live_evidence(self, picking=None):

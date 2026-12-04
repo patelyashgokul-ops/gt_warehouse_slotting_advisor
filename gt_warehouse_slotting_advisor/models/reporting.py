@@ -18,6 +18,7 @@ class MeasurementReports(models.AbstractModel):
             ('id', 'child_of', run.warehouse_id.view_location_id.id)])
         ledger = Ledger(live, {p.product_id.id: p for p in profiles}, {l.id: l for l in locations}, obligations)
         for lid, row in live['bins'].items():
+            row['measurements']['profile_type'] = self.env['gt.slotting.location.profile'].browse(row['profile_id']).profile_type if row['profile_id'] else None
             totals = ledger.snapshot(lid)['bin_totals']
             row['measurements']['reporting'] = dict(
                 pending=totals.get('pending', dict(volume=0, weight=0)),
@@ -233,13 +234,15 @@ class Dashboard(models.AbstractModel):
             for readiness, count in counts:
                 card(model+readiness, ('Bins: ' if rel=='occupancy_ids' else 'Racks: ')+dict(self.env[model]._fields['readiness'].selection)[readiness],count,model,
                      [('run_id','=',run.id),('readiness','=',readiness)],_('Physical occupancy at the displayed stock snapshot time; unknown measurements remain incomplete.'))
-        bins = run.occupancy_ids.filtered(lambda b: b.profile_id and b.profile_id.profile_type == 'bin')
+        bins = run.occupancy_ids.filtered(lambda b: (b.measurements or {}).get('profile_type') == 'bin')
         valid = bins.filtered(lambda b:b.complete and (b.measurements or {}).get('volume_limit',0))
         capacity = sum(b.measurements['volume_limit'] for b in valid)
         result['capacity'] = dict(volume_utilization=100*sum(valid.mapped('occupied_volume'))/capacity if capacity else None,
             complete=len(valid)==len(bins), known_bins=len(valid), total_bins=len(bins))
         commitment_domain = [('company_id','=',company.id),('warehouse_id','=',warehouse.id),('state','in',['active','linked'])]
         card('commitments',_('Active capacity commitments (live)'),self.env['gt.slotting.commitment'].search_count(commitment_domain),'gt.slotting.commitment',commitment_domain,_('Current approved obligations, across analysis runs; these are advisory capacity commitments, not physical reservations.'))
+        result['categories'] = [dict(id=i,name=n) for i,n in summary._read_group([('run_id','=',run.id),('category_snapshot_id','>',0)],['category_snapshot_id','category_name'],[])]
+        result['states'] = [dict(key=k,name=v) for k,v in labels.items()]
         result['top_products'] = summary.search(summary_domain,order='events desc, id',limit=10).read(['product_id','events','abc'])
         result['issues'] = [dict(code=c,count=n,action=action('gt.slotting.exception',[('run_id','=',run.id),('code','=',c)]))
             for c,n in self.env['gt.slotting.exception']._read_group([('run_id','=',run.id)],['code'],['__count'])]
@@ -293,3 +296,24 @@ class PlanCategorySnapshot(models.AbstractModel):
             mapping = {p.id:p.categ_id.id for p in products}
             values = [dict(r,category_snapshot_id=mapping[r['product_id']]) for r in values]
         return super()._insert(run,values)
+
+
+class PlanActivities(models.Model):
+    _name = 'gt.slotting.plan'
+    _inherit = ['gt.slotting.plan','mail.activity.mixin']
+
+
+class RunActivities(models.Model):
+    _name = 'gt.slotting.run'
+    _inherit = ['gt.slotting.run','mail.activity.mixin']
+
+    def _action_run_transaction(self):
+        result = super()._action_run_transaction()
+        policy = self.policy_id
+        manager = policy.manager_id
+        if (self.state == 'completed' and policy.notify_manager and manager.active
+                and manager.has_group('gt_warehouse_slotting_advisor.group_manager')
+                and self.company_id in manager.company_ids and self.warehouse_id in manager.slotting_warehouse_ids):
+            self.sudo().with_context({}).activity_schedule('mail.mail_activity_data_todo',user_id=manager.id,
+                summary=_('Warehouse analysis complete; review results and capacity exceptions'))
+        return result

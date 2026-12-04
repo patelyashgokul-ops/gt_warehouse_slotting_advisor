@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+<t t-name="gt_warehouse_slotting_advisor.Dashboard">
+  <div class="o_slotting_dashboard h-100 overflow-auto">
+    <header class="d-flex justify-content-between align-items-center flex-wrap gap-3">
+      <div><span class="wsa_eyebrow">WAREHOUSE SLOTTING ADVISOR</span><h1>Warehouse intelligence</h1><p>Find opportunities. Review constraints. Track execution.</p></div>
+      <button class="btn btn-primary" t-on-click="refresh" t-att-disabled="state.loading"><i class="fa fa-refresh me-2" aria-hidden="true"/>Refresh data</button>
+    </header>
+    <div t-if="state.error" class="alert alert-danger" role="alert"><t t-esc="state.error"/></div>
+    <p t-if="state.loading" role="status" aria-live="polite">Loading warehouse results…</p>
+    <t t-if="state.data">
+      <section class="wsa_filters" aria-label="Dashboard filters">
+        <t t-foreach="['company_id','warehouse_id','run_id','plan_id']" t-as="key" t-key="key">
+          <label><span t-esc="{company_id:'Company',warehouse_id:'Warehouse',run_id:'Analysis run',plan_id:'Planning revision'}[key]"/>
+          <select class="form-select" t-att-disabled="state.loading" t-on-change="(ev) => this.change(key, ev)">
+            <option value="">Latest available</option>
+            <t t-foreach="state.data[{company_id:'companies',warehouse_id:'warehouses',run_id:'runs',plan_id:'plans'}[key]]" t-as="item" t-key="item.id"><option t-att-value="item.id" t-att-selected="state.data[key] === item.id" t-esc="item.name"/></t>
+          </select></label>
+        </t>
+        <label>Analysis from<input class="form-control" type="date" t-on-change="(ev) => this.change('date_start', ev)"/></label>
+        <label>Analysis through<input class="form-control" type="date" t-on-change="(ev) => this.change('date_end', ev)"/></label>
+        <label>ABC class<select class="form-select" t-on-change="(ev) => this.change('abc', ev)"><option value="">All classes</option><option value="a">A</option><option value="b">B</option><option value="c">C</option><option value="unclassified">Unclassified</option></select></label>
+        <label>Product category<select class="form-select" t-on-change="(ev) => this.change('category_id', ev)"><option value="">All snapshot categories</option><t t-foreach="state.data.categories || []" t-as="cat" t-key="cat.id"><option t-att-value="cat.id" t-esc="cat.name"/></t></select></label>
+        <label>Recommendation state<select class="form-select" t-on-change="(ev) => this.change('workflow_state', ev)"><option value="">All states</option><t t-foreach="state.data.states || []" t-as="s" t-key="s.key"><option t-att-value="s.key" t-esc="s.name"/></t></select></label>
+      </section>
+      <p class="wsa_freshness"><t t-esc="state.data.scope_note"/><br/>Analysis: <t t-esc="state.data.analysis_at || 'Not available'"/> UTC · Stock snapshot: <t t-esc="state.data.snapshot_at || 'Not available'"/> UTC · Projection: <t t-esc="state.data.projection_days || 'Not available'"/> working days</p>
+      <div t-if="state.data.empty" class="wsa_panel"><h2>No completed analysis available</h2><p>Select an authorized warehouse with a completed analysis. A Planner can generate an analysis from Planning → Analysis Runs.</p></div>
+      <t t-else="">
+        <nav class="wsa_tabs" aria-label="KPI sections"><t t-foreach="['overview','execution','capacity']" t-as="section" t-key="section"><button class="btn" t-att-class="state.section === section ? 'btn-primary' : 'btn-outline-secondary'" t-on-click="() => { state.section = section; }" t-esc="section.charAt(0).toUpperCase()+section.slice(1)"/></t></nav>
+        <section class="wsa_cards" aria-label="Warehouse key performance indicators"><t t-foreach="cards" t-as="card" t-key="card.key"><button class="wsa_card" t-on-click="() => this.open(card.action)" t-att-title="card.definition"><span t-esc="card.label"/><strong t-esc="format(card.value)"/><small t-esc="card.definition"/></button></t></section>
+        <div class="wsa_columns">
+          <section class="wsa_panel"><h2>ABC velocity distribution</h2><label>Chart metric <select class="form-select" t-on-change="(ev) => { state.metric = ev.target.value; }"><option value="products">Distinct product variants</option><option value="events">Physical pick events</option></select></label>
+            <p>Observed shares; cumulative classification thresholds are not product percentages.</p>
+            <t t-foreach="state.data.abc" t-as="row" t-key="row.key"><button class="wsa_chartrow" t-on-click="() => this.open(row.action)"><span t-esc="row.name"/><span class="wsa_track"><span class="wsa_bar" t-att-style="'width:'+ (state.metric === 'products' ? row.product_share || 0 : row.event_share || 0)+'%'"/></span><span><t t-esc="format(row[state.metric])"/> · <t t-esc="format(state.metric === 'products' ? row.product_share : row.event_share)"/>%</span></button></t>
+            <p t-if="!state.data.abc.length">No products in the selected filters.</p>
+          </section>
+          <section class="wsa_panel"><h2>Most frequently picked</h2><table class="table"><thead><tr><th>Product</th><th>Class</th><th>Physical picks</th></tr></thead><tbody><t t-foreach="state.data.top_products" t-as="p" t-key="p.id"><tr><td t-esc="p.product_id[1]"/><td t-esc="p.abc"/><td t-esc="format(p.events)"/></tr></t></tbody></table></section>
+        </div>
+        <section class="wsa_panel" t-if="state.data.capacity"><h2>Physical capacity coverage</h2><p>Weighted configured bin volume utilization: <strong t-esc="format(state.data.capacity.volume_utilization)"/>%. Known coverage: <t t-esc="state.data.capacity.known_bins"/> / <t t-esc="state.data.capacity.total_bins"/> bins. <strong t-if="!state.data.capacity.complete">Incomplete warehouse coverage.</strong> Historical physical occupancy is separate from pending inbound and approved commitments in the capacity reports.</p></section>
+        <section class="wsa_panel" t-if="state.data.financial"><h2>Estimated slotting benefits · <t t-esc="state.data.financial.currency"/></h2><p t-esc="state.data.financial.label"/><div class="table-responsive"><table class="table"><thead><tr><th>Stage</th><th>Estimated labor value</th><th>Relocation cost</th><th>Net projected benefit</th><th>Projected hours</th><th>Portfolio payback working days</th></tr></thead><tbody><t t-foreach="['proposed','approved','completed']" t-as="stage" t-key="stage"><tr><td><button class="btn btn-link" t-on-click="() => this.open(state.data.financial.stages[stage].action)" t-esc="stage"/></td><t t-foreach="['labor_value','relocation_cost','net_benefit','projected_hours','payback']" t-as="metric" t-key="metric"><td t-esc="format(state.data.financial.stages[stage][metric])"/></t></tr></t></tbody></table></div></section>
+        <section class="wsa_panel"><h2>Data quality &amp; configuration readiness</h2><p>Correct physical profiles or source records, then generate a new analysis. Acknowledging an issue does not remove a safety block.</p><p t-if="!state.data.issues.length">No analysis exceptions recorded.</p><div class="wsa_issues"><t t-foreach="state.data.issues" t-as="issue" t-key="issue.code"><button class="btn btn-outline-secondary text-start" t-on-click="() => this.open(issue.action)"><i class="fa fa-exclamation-triangle me-2" aria-hidden="true"/><t t-esc="issue.code.replaceAll('_',' ')"/> · <t t-esc="issue.count"/></button></t></div></section>
+      </t>
+    </t>
+  </div>
+</t>
+</templates>
