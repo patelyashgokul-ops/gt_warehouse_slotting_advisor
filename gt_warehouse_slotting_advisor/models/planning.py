@@ -550,6 +550,7 @@ class Recommendation(models.Model):
             by_location[self.destination_id.id].access_seconds, current_policy)
         physical['reasons'].extend(f['reasons'])
         changed = []
+        changed_values = {}
         service = self.env['gt.slotting.plan']
         selected = next((c for c in historical['candidates'] if c['destination_id']==self.destination_id.id), {})
         for key, old, current in [
@@ -561,10 +562,12 @@ class Recommendation(models.Model):
             ('destination_profile',selected.get('destination_profile'),service._location_snapshot(by_location[self.destination_id.id]))]:
             if old != current:
                 changed.append(key)
+                changed_values[key] = dict(previous=old, current=current)
         if changed:
             physical['reasons'].append('STALE_ANALYSIS')
         return dict(eligible=not physical['reasons'], reasons=sorted(set(physical['reasons'])),
                     physical=physical, financial=f, obligations=obligations, changed_inputs=changed,
+                    changed_values=changed_values,
                     assumptions='Revalidate again while acquiring Phase 4 commitments; no reservation acquired.')
     _source_unique = models.Constraint('UNIQUE(plan_id,product_id,source_id)', 'Only one full source SKU per plan.')
 

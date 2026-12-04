@@ -103,6 +103,9 @@ class TestApproval(SlottingFixture):
         rec.action_revalidate()
         self.assertEqual(rec.workflow_state,'stale')
         self.assertIn('STALE_ANALYSIS',rec.validation_evidence['reasons'])
+        changes=rec.validation_evidence['changed_values']['policy']
+        self.assertEqual(changes['previous']['hourly_labor_cost'],10)
+        self.assertEqual(changes['current']['hourly_labor_cost'],0)
         self.assertEqual(rec.snapshot,snapshot)
         self.rejects(lambda:rec.write({'snapshot':{}}))
 
