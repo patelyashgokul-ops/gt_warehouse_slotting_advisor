@@ -258,10 +258,10 @@ class Dashboard(models.AbstractModel):
         if state and state not in dict(self.env['gt.slotting.recommendation']._fields['workflow_state'].selection):
             raise ValidationError(_('Invalid recommendation state.'))
         if f.get('category_id'):
-            category = self.env['product.category'].browse(f['category_id']).exists()
-            if not category:
-                raise ValidationError(_('Unknown product category.'))
-            category.check_access('read')
+            if not run or not run.configuration.get('physical_pick_definition'):
+                raise ValidationError(_('Historical category filtering is unavailable without captured category identities.'))
+            if not self.env['gt.slotting.product.summary'].search_count([('run_id','=',run.id),('category_snapshot_id','=',f['category_id'])]):
+                raise ValidationError(_('Select a product category captured in this analysis.'))
         result = dict(company_id=company.id, warehouse_id=warehouse.id or False, run_id=run.id or False,
             plan_id=plan.id or False, companies=[dict(id=c.id,name=c.name) for c in companies],
             warehouses=[dict(id=w.id,name=w.name if w.active else _('%s (archived)') % w.name) for w in warehouses],
@@ -269,6 +269,7 @@ class Dashboard(models.AbstractModel):
             empty=not bool(run), kpis=[], abc=[], top_products=[], issues=[], financial=None,
             analysis_at=fields.Datetime.to_string(run.finished_at) if run else None,
             snapshot_at=fields.Datetime.to_string(run.snapshot_at) if run else None,
+            plan_stock_snapshot_at=plan.snapshot.get('stock_snapshot_at') if plan else None,
             projection_days=plan.snapshot.get('policy',{}).get('projection_working_days') if plan else None,
             scope_note=_('Analysis snapshots; workflow states and active commitments are current. Refresh does not run analysis.'))
         if not run:
