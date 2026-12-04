@@ -7,20 +7,16 @@ from odoo import fields
 from odoo.tests import TransactionCase, tagged
 from odoo.exceptions import AccessError, ValidationError
 
-from .test_configuration import TestConfiguration
+from .test_configuration import SlottingFixture
 from ..models.calculations import classify, capacity
 
 
 @tagged('post_install', '-at_install', 'slotting_phase2')
-class TestAnalytics(TransactionCase):
-    policy = TestConfiguration.policy
-    location = TestConfiguration.location
-    profile = TestConfiguration.profile
-    rejects = TestConfiguration.rejects
+class TestAnalytics(SlottingFixture):
 
     @classmethod
     def setUpClass(cls):
-        TestConfiguration.setUpClass.__func__(cls)
+        super().setUpClass()
         for role in ('planner', 'manager'):
             cls.users[role].write({'group_ids': [(4, cls.env.ref('stock.group_stock_user').id)]})
         cls.customer = cls.env.ref('stock.stock_location_customers')
@@ -30,6 +26,7 @@ class TestAnalytics(TransactionCase):
         policy = self.policy(picking_type_ids=[(6, 0, [self.warehouse.out_type_id.id])])
         vals = dict(warehouse_id=self.warehouse.id, company_id=self.company.id,
                     policy_id=policy.id, date_start='2026-11-01', date_end='2026-11-30',
+                    source_bin_ids=[(6, 0, [self.bin.id, self.destination.id])],
                     analysis_tz='UTC', working_days=20)
         vals.update(kw)
         return self.env['gt.slotting.run'].with_user(self.users['planner']).create(vals)
@@ -123,14 +120,15 @@ class TestAnalytics(TransactionCase):
 
     def test_T208_T209_T213_T215_T222_internal_relationships(self):
         run = self.request()
-        run.policy_id.with_user(self.users['manager']).write({'picking_type_ids': [(4, self.warehouse.int_type_id.id)]})
+        self.warehouse.write({'delivery_steps': 'pick_ship'})
+        run.policy_id.with_user(self.users['manager']).write({'picking_type_ids': [(4, self.warehouse.int_type_id.id), (4, self.warehouse.pick_type_id.id)]})
         self.stock(qty=100)
         ambiguous = self.pick(operation=self.warehouse.int_type_id, destination=self.destination)
-        physical = self.pick(operation=self.warehouse.int_type_id, destination=self.destination)
+        physical = self.pick(operation=self.warehouse.pick_type_id, destination=self.destination)
         dispatch = self.pick(bins=[self.destination])
         physical.move_ids.write({'move_dest_ids': [(4, dispatch.move_ids.id)]})
         self.execute(run)
-        self.assertEqual(run.total_events, 2)  # physical collection + a separate source-bin dispatch
+        self.assertEqual(run.total_events, 1)  # selected dispatch leg must not duplicate collection
         self.assertTrue(run.exception_ids.filtered(lambda e: e.code == 'AMBIGUOUS_PICK_OPERATION'))
         self.assertEqual(run.summary_ids.abc, 'unclassified')
 

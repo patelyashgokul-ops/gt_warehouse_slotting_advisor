@@ -64,7 +64,7 @@ class Measurement(models.AbstractModel):
             product, loc, qty = quant.product_id, quant.location_id, quant.quantity
             b = bins[loc.id]
             key = (product.id, loc.id)
-            sku = skus.setdefault(key, dict(physical=0.0, reserved=0.0, unreserved=0.0,
+            sku = skus.setdefault(key, dict(physical=0.0, negative=0.0, reserved=0.0, unreserved=0.0,
                 unsupported=0.0, executable=0.0, reasons=set(), quant_ids=[]))
             sku['quant_ids'].append(quant.id)
             reasons = set()
@@ -74,6 +74,7 @@ class Measurement(models.AbstractModel):
             # Never offset physical positive stock using a negative anomaly.
             positive = max(0, qty)
             sku['physical'] += positive
+            sku['negative'] += min(0, qty)
             sku['reserved'] += quant.reserved_quantity
             b['products'][product.id] = b['products'].get(product.id, 0) + positive
             if positive:
@@ -145,6 +146,9 @@ class Measurement(models.AbstractModel):
                 issue('UNKNOWN_PACKAGE_OCCUPANCY', location=location_id)
                 for quant in contents:
                     skus[(quant.product_id.id, location_id)]['reasons'].add('UNKNOWN_PACKAGE_OCCUPANCY')
+        location_errors = defaultdict(set)
+        for code, _, location, _ in errors:
+            location_errors[location].add(code)
         for loc in locations:
             b, profile = bins[loc.id], lp.get(loc.id)
             vl = profile.volume if profile and (profile.volume > 0 or profile.volume_limit_known) else None
@@ -178,7 +182,7 @@ class Measurement(models.AbstractModel):
                 issue('BIN_OVER_CAPACITY', location=loc.id)
             b['product_count'] = len(b['product_ids'])
             b['product_ids'] = sorted(b['product_ids'])
-            b['reasons'] = sorted(code for code, _, location, _ in errors if location == loc.id)
+            b['reasons'] = sorted(location_errors[loc.id])
         racks = {}
         for profile in profiles.filtered(lambda p: p.profile_type == 'rack'):
             members = [loc.id for loc in locations if loc.parent_path.startswith(profile.location_id.parent_path)]
@@ -204,6 +208,7 @@ class Measurement(models.AbstractModel):
                 sku['reasons'].add('INCOMPLETE_OCCUPANCY')
             sku['executable'] = sku['physical'] if not sku['reasons'] else 0
             sku['reasons'] = sorted(sku['reasons'])
+            bins[location]['measurements'].setdefault('stock_quantities', {})[str(product)] = dict(sku)
         return dict(bins=bins, racks=racks, skus=skus, errors=sorted(errors))
 
     def _store(self, run, live):
@@ -211,9 +216,7 @@ class Measurement(models.AbstractModel):
             {k: row[k] for k in ('location_id', 'profile_id', 'occupied_weight', 'occupied_volume', 'complete', 'product_count', 'readiness', 'measurements')}
             for row in live['bins'].values()])
         self.env['gt.slotting.rack.line']._store_rows(run, list(live['racks'].values()))
-        for code, product, location, rack in live['errors']:
-            run._exception(code, self.env['product.product'].browse(product), self.env['stock.location'].browse(location),
-                           rack=self.env['gt.slotting.location.profile'].browse(rack))
+        run._store_exceptions(live['errors'])
 
     def source_eligibility(self, run_id, product_id, source_id):
         live = self.live_occupancy(run_id)

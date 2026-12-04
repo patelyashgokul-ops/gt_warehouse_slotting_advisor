@@ -34,6 +34,8 @@ class Run(models.Model):
     company_id = fields.Many2one('res.company', required=True, default=lambda s: s.env.company, index=True)
     warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True, index=True)
     policy_id = fields.Many2one('gt.slotting.policy', required=True, check_company=True)
+    source_bin_ids = fields.Many2many('stock.location', string='Physical picking source bins', required=True, check_company=True,
+                                    help='Explicit exact collection locations; packing and dispatch locations must not be selected.')
     date_start = fields.Date(required=True)
     date_end = fields.Date(required=True, help='Inclusive local date; converted to an exclusive next-day UTC boundary.')
     analysis_tz = fields.Char(default=lambda s: s.env.user.tz or 'UTC', required=True)
@@ -70,7 +72,7 @@ class Run(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        allowed = {'name', 'company_id', 'warehouse_id', 'policy_id', 'date_start', 'date_end', 'analysis_tz', 'working_days'}
+        allowed = {'name', 'company_id', 'warehouse_id', 'policy_id', 'source_bin_ids', 'date_start', 'date_end', 'analysis_tz', 'working_days'}
         if any(set(v) - allowed for v in vals_list):
             raise AccessError(_('Analysis output and state are maintained by the analysis service.'))
         clean = self.with_context({k: v for k, v in self.env.context.items() if not k.startswith('default_')})
@@ -81,7 +83,7 @@ class Run(models.Model):
 
     def write(self, vals):
         self._authorize()
-        allowed = {'name', 'company_id', 'warehouse_id', 'policy_id', 'date_start', 'date_end', 'analysis_tz', 'working_days'}
+        allowed = {'name', 'company_id', 'warehouse_id', 'policy_id', 'source_bin_ids', 'date_start', 'date_end', 'analysis_tz', 'working_days'}
         if set(vals) - allowed or any(r.state != 'draft' for r in self):
             raise AccessError(_('Historical calculations and state transitions cannot be edited.'))
         result = super().write(vals)
@@ -100,6 +102,9 @@ class Run(models.Model):
             r.policy_id.check_access('read')
             if not r.policy_id.active or r.policy_id.warehouse_id != r.warehouse_id or r.policy_id.company_id != r.company_id:
                 raise ValidationError(_('Select an active policy for this warehouse and company.'))
+            if not r.source_bin_ids or any(loc.company_id != r.company_id or loc.usage != 'internal'
+                    or not loc.parent_path.startswith(r.warehouse_id.lot_stock_id.parent_path) for loc in r.source_bin_ids):
+                raise ValidationError(_('Explicitly select internal physical source bins under this warehouse stock hierarchy.'))
             try:
                 tz = pytz.timezone(r.analysis_tz)
             except pytz.UnknownTimeZoneError:
@@ -164,7 +169,7 @@ class Run(models.Model):
                   'working_days': self.working_days, 'operation_types': policy.picking_type_ids.ids,
                   'timezone': self.analysis_tz, 'near_capacity_percent': 80,
                   'policy_name': policy.name, 'gross_load_assumption': 'Unknown packages block; loose-stock weight excludes fixed rack equipment.'}
-        super().write({'configuration': config, 'source_scope': locations.ids, 'snapshot_at': fields.Datetime.now()})
+        super().write({'configuration': config, 'source_scope': self.source_bin_ids.ids, 'snapshot_at': fields.Datetime.now()})
         service = self.env['gt.slotting.measurement']
         live = service._measure(self, locations)
         self._picking_history(locations, live)
@@ -176,7 +181,7 @@ class Run(models.Model):
     def _picking_history(self, locations, live):
         start, end = self._utc_boundaries()
         # Exact stock-source scope, not packing/output/transit legs. Physical pick may be internal.
-        sources = locations.filtered(lambda loc: loc.parent_path.startswith(self.warehouse_id.lot_stock_id.parent_path))
+        sources = self.source_bin_ids
         lines = self.env['stock.move.line'].search([
             ('company_id', '=', self.company_id.id), ('state', '=', 'done'),
             ('picking_id.state', '=', 'done'), ('picking_id.picking_type_id', 'in', self.policy_id.picking_type_ids.ids),
@@ -186,8 +191,27 @@ class Run(models.Model):
             ('move_id.origin_returned_move_id', '=', False), ('move_id.is_inventory', '=', False), ('move_id.is_scrap', '=', False)])
         events = {}
         unreliable = set()
+        issues = set()
         for line in lines:
             move = line.move_id
+            # Standard packing/dispatch legs are never physical collection analytics.
+            if move.picking_type_id == self.warehouse_id.pack_type_id:
+                continue
+            if move.picking_type_id.code == 'internal' and move.picking_type_id != self.warehouse_id.pick_type_id:
+                unreliable.add(line.product_id.id)
+                issues.add(('AMBIGUOUS_PICK_OPERATION', line.product_id.id, line.location_id.id, 0))
+                continue
+            # If a selected physical collection precedes this move, this is a downstream
+            # leg even when both operation types and both exact bins were selected.
+            ancestors, visited = move.move_orig_ids, set()
+            duplicate_leg = False
+            while ancestors:
+                visited.update(ancestors.ids)
+                duplicate_leg |= any(m.picking_type_id in self.policy_id.picking_type_ids
+                    and m.picking_type_id == self.warehouse_id.pick_type_id for m in ancestors)
+                ancestors = ancestors.move_orig_ids.filtered(lambda m: m.id not in visited)
+            if duplicate_leg:
+                continue
             # Require a standard customer delivery relationship for internal collections.
             seen, frontier, delivery, ambiguous = set(), move, False, False
             while frontier:
@@ -202,8 +226,7 @@ class Run(models.Model):
                 continue
             if not delivery or ambiguous:
                 unreliable.add(line.product_id.id)
-                self._exception('AMBIGUOUS_PICK_OPERATION', line.product_id, line.location_id,
-                                detail=_('Selected operation has no unambiguous same-warehouse customer delivery chain. It was excluded.'))
+                issues.add(('AMBIGUOUS_PICK_OPERATION', line.product_id.id, line.location_id.id, 0))
                 continue
             # Odoo 20 no longer has uom categories; verify common relative-UoM root explicitly.
             def root(uom):
@@ -212,7 +235,7 @@ class Run(models.Model):
                 return uom.id
             if root(line.uom_id) != root(line.product_id.uom_id):
                 unreliable.add(line.product_id.id)
-                self._exception('INVALID_UOM_CONVERSION', line.product_id, line.location_id)
+                issues.add(('INVALID_UOM_CONVERSION', line.product_id.id, line.location_id.id, 0))
                 continue
             key = (line.picking_id.id, line.product_id.id, line.location_id.id)
             value = events.setdefault(key, {'quantity': 0, 'last_pick': line.picking_id.date_done})
@@ -229,18 +252,23 @@ class Run(models.Model):
         for key in live['skus']:
             grouped.setdefault(key, {'events': 0, 'quantity': 0})
             counts.setdefault(key[0], 0)
+            if key[1] not in sources.ids:
+                unreliable.add(key[0])
         ranking = classify({p: n if p not in unreliable else 0 for p, n in counts.items()}, self.configuration['abc_a'], self.configuration['abc_b'])
         products = self.env['product.product'].with_context(active_test=False).browse(list(counts))
         by_id = {p.id: p for p in products}
         summary, velocity, uoms = [], [], defaultdict(float)
+        quantities = defaultdict(float)
+        for (product, _), value in grouped.items():
+            quantities[product] += value['quantity']
         for product, count in counts.items():
             reliable = 'unreliable' if product in unreliable else 'reliable' if count else 'zero'
-            total_qty = sum(v['quantity'] for (p, _), v in grouped.items() if p == product)
+            total_qty = quantities[product]
             summary.append(dict(product_id=product, category_name=by_id[product].categ_id.display_name,
                                 uom_id=by_id[product].uom_id.id, uom_name=by_id[product].uom_id.display_name,
                                 events=count, quantity=total_qty, history_status=reliable, **ranking[product]))
             if reliable != 'reliable':
-                self._exception('INSUFFICIENT_PICK_HISTORY' if reliable == 'unreliable' else 'NO_PICK_HISTORY', by_id[product], severity='warning')
+                issues.add(('INSUFFICIENT_PICK_HISTORY' if reliable == 'unreliable' else 'NO_PICK_HISTORY', product, 0, 0))
         for (product, location), value in grouped.items():
             qty, n = value['quantity'], value['events']
             velocity.append(dict(product_id=product, location_id=location, uom_id=by_id[product].uom_id.id,
@@ -252,6 +280,7 @@ class Run(models.Model):
             uoms[str(by_id[product].uom_id.id)] += qty
         self.env['gt.slotting.product.summary']._store_rows(self, summary)
         self.env['gt.slotting.velocity.line']._store_rows(self, velocity)
+        self._store_exceptions(issues)
         super().write({'total_products': len(counts), 'total_events': len(events), 'quantities_by_uom': dict(uoms)})
 
     def _exception(self, code, product=None, location=None, severity='blocking', detail=None, rack=None):
@@ -263,6 +292,27 @@ class Run(models.Model):
                 location_id=location.id if location else False, rack_profile_id=rack.id if rack else False,
                 severity=severity, title=title, detail=detail or _('%s. Capacity or relocation decisions are blocked until corrected.') % title,
                 corrective_action=_('Review the affected stock and physical profiles, correct the source data, and create a new analysis.'), scope_key=key)])
+
+    def _store_exceptions(self, issues):
+        model = self.env['gt.slotting.exception']
+        existing = set(model.search([('run_id', '=', self.id)]).mapped('scope_key'))
+        labels = dict(model._fields['code'].selection)
+        rows = []
+        for code, product, location, rack in sorted(set(issues)):
+            key = '%s:%s:%s:%s' % (code, product, location, rack)
+            if key in existing:
+                continue
+            existing.add(key)
+            detail = _('%s. Review source data; affected physical capacity or relocation eligibility remains blocked until a new analysis.') % labels[code]
+            if code == 'AMBIGUOUS_PICK_OPERATION':
+                detail = _('The selected operation has no unambiguous same-warehouse customer delivery chain. Its lines were excluded from reliable history.')
+            if code == 'NO_PICK_HISTORY':
+                detail = _('No eligible physical picks were observed in the selected window. This does not prove slow movement.')
+            rows.append(dict(code=code, product_id=product or False, location_id=location or False,
+                rack_profile_id=rack or False, severity='warning' if code in ('NO_PICK_HISTORY', 'INSUFFICIENT_PICK_HISTORY') else 'blocking',
+                title=labels[code], detail=detail, scope_key=key,
+                corrective_action=_('Review stock, selected picking scope and physical profiles. Correct source data and create a new analysis.')))
+        model._store_rows(self, rows)
 
 
 class Snapshot(models.AbstractModel):

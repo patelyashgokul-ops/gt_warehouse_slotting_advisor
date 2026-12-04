@@ -8,7 +8,7 @@ from odoo.exceptions import AccessError, ValidationError, UserError
 
 @tagged('post_install', '-at_install', 'slotting_phase1')
 
-class TestConfiguration(TransactionCase):
+class SlottingFixture(TransactionCase):
 
     @classmethod
 
@@ -89,6 +89,9 @@ class TestConfiguration(TransactionCase):
             callback()
 
 
+
+@tagged('post_install', '-at_install', 'slotting_phase1')
+class TestConfiguration(SlottingFixture):
 
     def test_T02_T06_T07_T26_policy(self):
 
