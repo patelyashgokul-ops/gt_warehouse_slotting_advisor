@@ -397,6 +397,8 @@ class Picking(models.Model):
 
     def action_cancel(self):
         linked = self._slotting_linked()
+        if not linked:
+            return super().action_cancel()
         if linked and not _CANCELLATION.get():
             raise ValidationError(_('Cancel this relocation from the manager decision wizard with a reason.'))
         for picking in linked:
@@ -425,9 +427,44 @@ class Move(models.Model):
     def _slotting_pickings(self):
         return self.picking_id._slotting_linked()
 
+    def _slotting_related_commands(self, vals_list):
+        """Identify advisor relations before deciding whether a flushing guard is needed.
+
+        Unknown/nested command shapes take the conservative guarded path. Valid
+        ordinary chain commands keep native recomputation order unchanged.
+        """
+        ids = set()
+        for values in vals_list:
+            for field in ('move_orig_ids','move_dest_ids'):
+                commands = values.get(field,[])
+                if not isinstance(commands,(list,tuple)):
+                    if commands:
+                        return True
+                    continue
+                for command in commands:
+                    if type(command) is int:
+                        ids.add(command)
+                    elif not isinstance(command,(list,tuple)) or not command:
+                        return True
+                    elif command[0] == 6 and len(command)>2 and isinstance(command[2],(list,tuple)):
+                        ids.update(command[2])
+                    elif command[0] in (1,2,3,4) and len(command)>1:
+                        ids.add(command[1])
+                    elif command[0] != 5:
+                        return True
+        if any(type(i) is not int or i<=0 for i in ids):
+            return True
+        return bool(self.env['stock.move'].browse(sorted(ids))._slotting_pickings())
+
     @api.model_create_multi
     def create(self, vals_list):
-        parents = self.env['stock.picking'].browse([v['picking_id'] for v in vals_list if v.get('picking_id')])._slotting_linked()
+        if not vals_list:
+            return super().create(vals_list)
+        defaults = self.default_get(['picking_id','move_orig_ids','move_dest_ids'])
+        effective = [dict(defaults,**v) for v in vals_list]
+        parents = self.env['stock.picking'].browse([v['picking_id'] for v in effective if v.get('picking_id')])._slotting_linked()
+        if not parents and not self._slotting_related_commands(effective):
+            return super().create(vals_list)
         if parents and not _SERVICE.get():
             raise AccessError(_('Unrelated moves cannot be added to an advisor transfer.'))
         with self.env.cr.savepoint():
@@ -441,6 +478,8 @@ class Move(models.Model):
         linked = self._slotting_pickings()
         target = self.env['stock.picking'].browse(values.get('picking_id'))._slotting_linked()
         if not linked and not target and not {'move_orig_ids','move_dest_ids'} & values.keys():
+            return super().write(values)
+        if not linked and not target and not self._slotting_related_commands([values]):
             return super().write(values)
         protected = {'company_id', 'picking_id', 'picking_type_id', 'product_id', 'product_uom_qty', 'uom_id',
             'location_id', 'location_dest_id', 'restrict_partner_id', 'move_orig_ids', 'move_dest_ids', 'is_inventory', 'is_scrap',
