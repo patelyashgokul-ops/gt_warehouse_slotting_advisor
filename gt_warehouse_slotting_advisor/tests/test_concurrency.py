@@ -46,6 +46,39 @@ def independent_process(method):
 
 @tagged('post_install','-at_install','slotting_concurrency')
 class TestSlottingConcurrency(BaseCase):
+    @independent_process
+    def test_P6_first_profile_configuration_race(self):
+        import uuid
+        with self.registry.cursor() as cr:
+            env=api.Environment(cr,1,{})
+            company=env['res.company'].create({'name':'P6 first-profile regression '+uuid.uuid4().hex[:8]})
+            product=env['product.product'].create({'name':'P6 duplicate-profile regression'})
+            user=env['res.users'].create(dict(name='P6 configuration manager',login=uuid.uuid4().hex,
+                company_id=company.id,company_ids=[(6,0,company.ids)],group_ids=[(6,0,[env.ref('base.group_user').id,
+                env.ref('gt_warehouse_slotting_advisor.group_manager').id])]))
+            ids=(company.id,product.id,user.id);cr.commit()
+        barrier=Barrier(2)
+        def worker(index):
+            for retry in range(4):
+                with self.registry.cursor() as cr:
+                    env=api.Environment(cr,ids[2],{'allowed_company_ids':[ids[0]]})
+                    try:
+                        env['gt.slotting.product.profile'].search_count([('company_id','=',ids[0])])
+                        if not retry:barrier.wait(timeout=20)
+                        profile=env['gt.slotting.product.profile'].create(dict(company_id=ids[0],product_id=ids[1]))
+                        env.flush_all();cr.commit();return dict(outcome='success',id=profile.id,retries=retry)
+                    except (SerializationFailure,DeadlockDetected):cr.rollback()
+                    except ValidationError:
+                        cr.rollback();return dict(outcome='blocked',retries=retry)
+            raise AssertionError('Whole-transaction retry exhausted')
+        with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(worker,range(2)))
+        with self.registry.cursor() as cr:
+            env=api.Environment(cr,1,{})
+            count=env['gt.slotting.product.profile'].search_count([('company_id','=',ids[0]),('active','=',True)])
+        self.assertEqual(count,1,results)
+        self.assertEqual(sum(r['outcome']=='success' for r in results),1,results)
+        _logger.info('P6_FIRST_PROFILE_RACE %s',json.dumps(dict(workers=results,active_profiles=count)))
+
     @classmethod
     def setUpClass(cls):
         super().setUpClass()

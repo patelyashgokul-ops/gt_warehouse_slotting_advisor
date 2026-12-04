@@ -3,6 +3,17 @@ from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
 
+class CompanyConfigurationFence(models.Model):
+    _inherit = 'res.company'
+
+    slotting_configuration_version = fields.Integer(default=0, copy=False, groups='base.group_system')
+
+    def write(self, values):
+        if 'slotting_configuration_version' in values:
+            raise AccessError(_('The advisor configuration fence is service maintained.'))
+        return super().write(values)
+
+
 class Configuration(models.AbstractModel):
     _name = 'gt.slotting.configuration'
     _description = 'Slotting configuration security'
@@ -21,6 +32,7 @@ class Configuration(models.AbstractModel):
         self._authorize()
         if any(set(v) & {'create_uid','create_date','write_uid','write_date'} for v in vals_list):
             raise AccessError(_('Audit metadata is maintained by Odoo.'))
+        self._lock_companies([v.get('company_id') or self.env.company.id for v in vals_list])
         records = super().create(vals_list)
         records._validate_configuration()
         return records
@@ -29,6 +41,7 @@ class Configuration(models.AbstractModel):
         self._authorize()
         if set(vals) & {'create_uid','create_date','write_uid','write_date'}:
             raise AccessError(_('Audit metadata is maintained by Odoo.'))
+        self._lock_companies(self.company_id.ids + ([vals['company_id']] if vals.get('company_id') else []))
         result = super().write(vals)
         self._validate_configuration()
         return result
@@ -51,19 +64,29 @@ class Configuration(models.AbstractModel):
         self._check_company()
 
     def _unique_active(self, field):
-        # Serialize configuration changes per company, including concurrent imports.
         for r in self:
-            self.env.cr.execute('SELECT id FROM res_company WHERE id = %s FOR UPDATE', [r.company_id.id])
             if r.active and self.with_context(active_test=False).search_count([
                 ('id', '!=', r.id), ('active', '=', True), ('company_id', '=', r.company_id.id),
                 (field, '=', r[field].id)]):
                 raise ValidationError(_('An active profile already exists for this company and resource.'))
+
+    def _lock_companies(self, company_ids):
+        # Acquire before inserting company foreign keys. Updating the version makes
+        # an old REPEATABLE READ snapshot fail with 40001, including the very first
+        # policy/profile in a company with no configured warehouse fence yet.
+        # Odoo retries the whole request; no commit or isolated statement retry.
+        for company_id in sorted(set(company_ids)):
+            if not self.env.su and company_id not in self.env.companies.ids:
+                raise AccessError(_('Company is outside your allowed companies.'))
+            self.env.cr.execute('''UPDATE res_company SET slotting_configuration_version=
+                COALESCE(slotting_configuration_version,0)+1 WHERE id=%s''', [company_id])
 
 
 class Policy(models.Model):
     _name = 'gt.slotting.policy'
     _inherit = ['gt.slotting.configuration']
     _description = 'Warehouse slotting policy'
+    _active_warehouse_unique = models.UniqueIndex('(company_id, warehouse_id) WHERE active')
 
     name = fields.Char(required=True)
     warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True)
@@ -110,6 +133,7 @@ class LocationProfile(models.Model):
     _name = 'gt.slotting.location.profile'
     _inherit = ['gt.slotting.configuration']
     _description = 'Rack and bin profile'
+    _active_location_unique = models.UniqueIndex('(company_id, location_id) WHERE active')
     _rec_name = 'location_id'
 
     warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True)
@@ -165,6 +189,7 @@ class ProductProfile(models.Model):
     _inherit = ['gt.slotting.configuration']
     _description = 'Product variant physical profile'
     _rec_name = 'product_id'
+    _active_product_unique = models.UniqueIndex('(company_id, product_id) WHERE active')
 
     product_id = fields.Many2one('product.product', required=True, check_company=True)
     storage_eligible = fields.Boolean()
