@@ -256,7 +256,9 @@ class Run(models.Model):
                         ambiguous = True
                     elif m.location_dest_id.usage == 'customer' and m.picking_type_id.code == 'outgoing':
                         delivery = True
-                frontier = frontier.move_dest_ids.filtered(lambda m: m.id not in seen)
+                # Return relationships are linked to original moves by standard Odoo.
+                # They do not invalidate a physical pick that was completed earlier.
+                frontier = frontier.move_dest_ids.filtered(lambda m: m.id not in seen and not m.origin_returned_move_id and not m.is_scrap and not m.is_inventory)
             if move.location_dest_id.usage in ('supplier', 'inventory', 'production'):
                 continue
             if not delivery or ambiguous:
@@ -280,7 +282,7 @@ class Run(models.Model):
             value['quantity'] += line.quantity_product_uom
         grouped = {}
         counts = defaultdict(int)
-        for (_, product, location), value in events.items():
+        for (picking_id, product, location), value in events.items():
             row = grouped.setdefault((product, location), {'events': 0, 'quantity': 0, 'last_pick': value['last_pick']})
             row['events'] += 1
             row['quantity'] += value['quantity']
@@ -297,7 +299,7 @@ class Run(models.Model):
         by_id = {p.id: p for p in products}
         summary, velocity, uoms = [], [], defaultdict(float)
         quantities = defaultdict(float)
-        for (product, _), value in grouped.items():
+        for (product, location_id), value in grouped.items():
             quantities[product] += value['quantity']
         for product, count in counts.items():
             reliable = 'unreliable' if product in unreliable else 'reliable' if count else 'zero'

@@ -163,7 +163,7 @@ class Measurement(models.AbstractModel):
                 for quant in contents:
                     skus[(quant.product_id.id, location_id)]['reasons'].add('UNKNOWN_PACKAGE_OCCUPANCY')
         location_errors = defaultdict(set)
-        for code, _, location, _ in errors:
+        for code, ignored_product, location, ignored_rack in errors:
             location_errors[location].add(code)
         for loc in locations:
             b, profile = bins[loc.id], lp.get(loc.id)
