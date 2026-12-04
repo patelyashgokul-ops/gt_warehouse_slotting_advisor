@@ -22,6 +22,7 @@ export class SlottingDashboard extends Component {
                 this.filters[key] = this.state.data[key] || false;
             }
         } catch (error) {
+            this.state.data = null;
             this.state.error = error.data?.message || error.message;
         } finally {
             this.state.loading = false;
