@@ -191,10 +191,15 @@ class ExecutionReport(models.Model):
         return result
 
     def _unknown_export_fields(self):
+        unknown = {'roi'} if not self.roi_defined else set()
+        if not self.snapshot_metrics_known:
+            unknown.update(('seconds_saved','labor_value','relocation_cost','net_benefit',
+                            'payback','projected_hours','daily_minutes',
+                            'projected_hours_snapshot','daily_value_snapshot'))
         if not self.env.user.has_group('stock.group_stock_user'):
-            return set()
+            return unknown
         dates = (self.approved_at, self.transfer_created_at, self.transfer_completed_at)
-        return {key for key, a, b in (
+        return unknown | {key for key, a, b in (
             ('approval_to_transfer_hours', dates[0], dates[1]),
             ('transfer_to_completion_hours', dates[1], dates[2]),
             ('approval_to_completion_hours', dates[0], dates[2])) if not (a and b)}
@@ -420,6 +425,12 @@ class CandidateReport(models.Model):
     labor_value = fields.Monetary(currency_field='currency_id',aggregator=False)
     relocation_cost = fields.Monetary(currency_field='currency_id',aggregator=False)
     net_benefit = fields.Monetary(currency_field='currency_id',aggregator=False)
+
+    def _unknown_export_fields(self):
+        return {'roi'} if not self.roi_defined else set()
+
+    def _export_rows(self, fields, *, _is_toplevel_call=True):
+        return _export_with_unknowns(self, fields, super()._export_rows, _is_toplevel_call)
 
 
 class RunActivities(models.Model):

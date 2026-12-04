@@ -14,6 +14,12 @@ Use an Odoo-supported Python/PostgreSQL installation. The release evidence recor
 the precise tested source revision and platform; this is not a compatibility
 guarantee for every later Odoo build.
 
+Windows verification of this candidate encountered an upstream attachment
+filestore garbage-collection defect in the recorded Odoo revision. Automated
+regression checks use Odoo's supported database attachment storage. Odoo core
+was not patched. Have your Odoo administrator verify the chosen attachment
+storage backend and operating system before production deployment.
+
 Administrator installation
 -------------------------
 1. Back up the database and filestore. Test installation in a separate database.

@@ -20,6 +20,19 @@ _logger=logging.getLogger(__name__)
 
 @tagged('post_install','-at_install','slotting_phase5')
 class TestReporting(SlottingFixture):
+    def test_P6_undefined_financial_values_are_not_exported_as_zero(self):
+        run=self.setup_plan(alternatives=1)
+        plan=self.generate(run)
+        rec=plan.recommendation_ids.filtered(lambda r:r.state=='recommended')[:1]
+        self.assertFalse(rec.roi_defined)
+        self.assertEqual(rec.export_data(['roi','payback'])['datas'],[['Not available',0.0]])
+        self.assertEqual(rec.candidate_ids[:1].export_data(['roi'])['datas'],[['Not available']])
+        run.policy_id.with_user(self.users['manager']).write({'hourly_labor_cost':0})
+        revised=self.env['gt.slotting.plan'].browse(plan.action_revision()['res_id'])
+        blocked=revised.recommendation_ids[:1]
+        self.assertFalse(blocked.snapshot_metrics_known)
+        self.assertEqual(blocked.export_data(['payback','labor_value','net_benefit'])['datas'],
+                         [['Not available','Not available','Not available']])
     def test_P6_capacity_60_85_and_linked_obligation_once(self):
         run=self.setup_plan(alternatives=1)
         self.stock(qty=1)  # 199 remaining after the real historical pick -> full source 200.
