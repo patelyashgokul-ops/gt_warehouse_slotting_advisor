@@ -1,0 +1,434 @@
+<?xml version='1.0' encoding='utf-8'?>
+<odoo>
+  <record id="action_dashboard" model="ir.actions.client">
+    <field name="name">Warehouse Slotting Dashboard</field>
+    <field name="tag">gt_slotting_dashboard</field>
+  </record>
+  <menuitem id="menu_dashboard" name="Dashboard" parent="menu_slotting" action="action_dashboard" sequence="1" />
+  <menuitem id="menu_planning" name="Planning" parent="menu_slotting" sequence="10" />
+  <menuitem id="menu_execution" name="Execution" parent="menu_slotting" sequence="20" />
+  <menuitem id="menu_analytics" name="Analytics" parent="menu_slotting" sequence="30" />
+  <menuitem id="menu_monitoring" name="Monitoring" parent="menu_slotting" sequence="40" />
+  <record id="menu_run" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_planning" />
+  </record>
+  <record id="menu_plan" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_planning" />
+  </record>
+  <record id="menu_recommendation" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_planning" />
+  </record>
+  <record id="menu_approval_queue" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_planning" />
+  </record>
+  <record id="menu_relocation_transfer" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_execution" />
+  </record>
+  <record id="menu_commitment" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_execution" />
+  </record>
+  <record id="menu_product_summary" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_analytics" />
+  </record>
+  <record id="menu_velocity_line" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_analytics" />
+  </record>
+  <record id="menu_occupancy_line" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_analytics" />
+  </record>
+  <record id="menu_rack_line" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_analytics" />
+  </record>
+  <record id="menu_exception" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_monitoring" />
+  </record>
+  <record id="menu_plan_exception" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_monitoring" />
+  </record>
+  <record id="menu_audit" model="ir.ui.menu">
+    <field name="parent_id" ref="menu_monitoring" />
+  </record>
+  <record id="menu_product_summary" model="ir.ui.menu">
+    <field name="name">ABC Distribution</field>
+  </record>
+  <record id="view_product_summary_graph" model="ir.ui.view">
+    <field name="name">product_summary.graph</field>
+    <field name="model">gt.slotting.product.summary</field>
+    <field name="arch" type="xml">
+      <graph string="Physical pick events" type="bar">
+        <field name="abc" />
+        <field name="events" type="measure" />
+      </graph>
+    </field>
+  </record>
+  <record id="view_product_summary_pivot" model="ir.ui.view">
+    <field name="name">product_summary.pivot</field>
+    <field name="model">gt.slotting.product.summary</field>
+    <field name="arch" type="xml">
+      <pivot string="Physical pick events">
+        <field name="run_id" type="row" />
+        <field name="abc" type="row" />
+        <field name="events" type="measure" />
+      </pivot>
+    </field>
+  </record>
+  <record id="action_product_summary" model="ir.actions.act_window">
+    <field name="view_mode">list,form,graph,pivot</field>
+  </record>
+  <record id="view_velocity_line_graph" model="ir.ui.view">
+    <field name="name">velocity_line.graph</field>
+    <field name="model">gt.slotting.velocity.line</field>
+    <field name="arch" type="xml">
+      <graph string="Physical pick events" type="bar">
+        <field name="product_id" />
+        <field name="events" type="measure" />
+      </graph>
+    </field>
+  </record>
+  <record id="view_velocity_line_pivot" model="ir.ui.view">
+    <field name="name">velocity_line.pivot</field>
+    <field name="model">gt.slotting.velocity.line</field>
+    <field name="arch" type="xml">
+      <pivot string="Physical pick events">
+        <field name="run_id" type="row" />
+        <field name="product_id" type="row" />
+        <field name="events" type="measure" />
+      </pivot>
+    </field>
+  </record>
+  <record id="action_velocity_line" model="ir.actions.act_window">
+    <field name="view_mode">list,form,graph,pivot</field>
+  </record>
+  <record id="view_occupancy_line_list" model="ir.ui.view">
+    <field name="name">gt.slotting.occupancy.line.list</field>
+    <field name="model">gt.slotting.occupancy.line</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0" decoration_danger="readiness == 'over'" decoration_warning="not complete">
+        <field name="run_id" />
+        <field name="warehouse_id" />
+        <field name="location_id" />
+        <field name="profile_id" />
+        <field name="occupied_volume" />
+        <field name="volume_limit" invisible="not complete" />
+        <field name="remaining_volume" invisible="not complete" />
+        <field name="volume_utilization" invisible="not complete" />
+        <field name="occupied_weight" />
+        <field name="weight_limit" />
+        <field name="remaining_weight" invisible="not complete" />
+        <field name="weight_utilization" invisible="not complete" />
+        <field name="pending_volume" invisible="not projected_complete" />
+        <field name="committed_volume" invisible="not projected_complete" />
+        <field name="projected_volume" invisible="not projected_complete" />
+        <field name="projected_weight" invisible="not projected_complete" />
+        <field name="projected_utilization" invisible="not projected_complete" />
+        <field name="complete" />
+        <field name="projected_complete" />
+        <field name="readiness" />
+        <field name="capacity_note" />
+      </list>
+    </field>
+  </record>
+  <record id="view_occupancy_line_graph" model="ir.ui.view">
+    <field name="name">gt.slotting.occupancy.line.graph</field>
+    <field name="model">gt.slotting.occupancy.line</field>
+    <field name="arch" type="xml">
+      <graph string="Snapshot readiness counts" type="bar">
+        <field name="readiness" />
+      </graph>
+    </field>
+  </record>
+  <record id="action_occupancy_line" model="ir.actions.act_window">
+    <field name="view_mode">list,form,graph</field>
+  </record>
+  <record id="view_rack_line_list" model="ir.ui.view">
+    <field name="name">gt.slotting.rack.line.list</field>
+    <field name="model">gt.slotting.rack.line</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0" decoration_danger="readiness == 'over'" decoration_warning="not complete">
+        <field name="run_id" />
+        <field name="company_id" />
+        <field name="warehouse_id" />
+        <field name="profile_id" />
+        <field name="descendant_count" />
+        <field name="weight_limit" />
+        <field name="occupied_weight" />
+        <field name="additional_weight" invisible="not projected_complete" />
+        <field name="projected_weight" invisible="not projected_complete" />
+        <field name="remaining_weight" invisible="not complete" />
+        <field name="weight_utilization" invisible="not complete" />
+        <field name="projected_utilization" invisible="not projected_complete" />
+        <field name="complete" />
+        <field name="projected_complete" />
+        <field name="readiness" />
+        <field name="capacity_note" />
+      </list>
+    </field>
+  </record>
+  <record id="view_rack_line_graph" model="ir.ui.view">
+    <field name="name">gt.slotting.rack.line.graph</field>
+    <field name="model">gt.slotting.rack.line</field>
+    <field name="arch" type="xml">
+      <graph string="Snapshot readiness counts" type="bar">
+        <field name="readiness" />
+      </graph>
+    </field>
+  </record>
+  <record id="action_rack_line" model="ir.actions.act_window">
+    <field name="view_mode">list,form,graph</field>
+  </record>
+  <record id="view_execution_list" model="ir.ui.view">
+    <field name="name">gt.slotting.recommendation.view_execution_list</field>
+    <field name="model">gt.slotting.recommendation</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="name" />
+        <field name="product_id" />
+        <field name="warehouse_id" />
+        <field name="source_id" />
+        <field name="destination_id" />
+        <field name="quantity" />
+        <field name="uom_id" />
+        <field name="actual_quantity" />
+        <field name="approved_at" />
+        <field name="transfer_created_at" />
+        <field name="picking_id" />
+        <field name="transfer_state" />
+        <field name="transfer_completed_at" />
+        <field name="approval_to_transfer_hours" />
+        <field name="transfer_to_completion_hours" />
+        <field name="approval_to_completion_hours" />
+        <field name="duration_note" />
+        <field name="workflow_state" />
+        <field name="commitment_id" />
+        <field name="approved_by" />
+        <field name="net_benefit" />
+        <field name="currency_id" />
+      </list>
+    </field>
+  </record>
+  <record id="action_execution_report" model="ir.actions.act_window">
+    <field name="name">Relocation Execution Report</field>
+    <field name="res_model">gt.slotting.recommendation</field>
+    <field name="view_mode">list,form</field>
+    <field name="domain">[('approved_at', '!=', False)]</field>
+  </record>
+  <record id="action_execution_report" model="ir.actions.act_window">
+    <field name="view_id" ref="view_execution_list" />
+  </record>
+  <menuitem id="menu_execution_report" name="Execution Report" parent="menu_execution" action="action_execution_report" />
+  <record id="action_financial_report" model="ir.actions.act_window">
+    <field name="name">Estimated Financial Impact</field>
+    <field name="res_model">gt.slotting.recommendation</field>
+    <field name="view_mode">list,form</field>
+    <field name="domain">[('plan_id.is_latest', '=', True), ('workflow_state', '!=', 'superseded')]</field>
+  </record>
+  <menuitem id="menu_financial_report" name="Estimated Financial Impact" parent="menu_analytics" action="action_financial_report" />
+  <record id="view_comparison_list" model="ir.ui.view">
+    <field name="name">gt.slotting.comparison.view_comparison_list</field>
+    <field name="model">gt.slotting.comparison</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="name" />
+        <field name="company_id" />
+        <field name="warehouse_id" />
+        <field name="baseline_id" />
+        <field name="followup_id" />
+        <field name="included_products" />
+        <field name="baseline_events" />
+        <field name="followup_events" />
+        <field name="normalized_daily_seconds_saved" />
+        <field name="normalized_improvement" />
+        <field name="status" />
+        <field name="generated_at" />
+      </list>
+    </field>
+  </record>
+  <record id="view_comparison_form" model="ir.ui.view">
+    <field name="name">comparison.form</field>
+    <field name="model">gt.slotting.comparison</field>
+    <field name="arch" type="xml">
+      <form create="0" edit="0" delete="0">
+        <sheet>
+          <p>Model-based estimated access effort. This is not measured employee performance or guaranteed labor savings.</p>
+          <group col="4">
+            <field name="name" />
+            <field name="company_id" />
+            <field name="warehouse_id" />
+            <field name="baseline_id" />
+            <field name="followup_id" />
+            <field name="status" />
+            <field name="generated_by" />
+            <field name="generated_at" />
+            <field name="included_products" />
+            <field name="baseline_events" />
+            <field name="followup_events" />
+            <field name="baseline_daily_events" />
+            <field name="followup_daily_events" />
+            <field name="baseline_seconds_per_pick" />
+            <field name="followup_seconds_per_pick" />
+            <field name="baseline_daily_seconds" />
+            <field name="followup_daily_seconds" />
+            <field name="effort_per_pick_improvement" />
+            <field name="daily_effort_improvement" />
+            <field name="normalized_daily_seconds_saved" />
+            <field name="normalized_improvement" />
+            <field name="methodology" />
+            <field name="warnings" />
+            <field name="recommendation_ids" />
+            <field name="line_ids" />
+            <field name="snapshot" />
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="view_comparison_search" model="ir.ui.view">
+    <field name="name">gt.slotting.comparison.view_comparison_search</field>
+    <field name="model">gt.slotting.comparison</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="warehouse_id" />
+        <field name="baseline_id" />
+        <field name="followup_id" />
+      </search>
+    </field>
+  </record>
+  <record id="action_comparison" model="ir.actions.act_window">
+    <field name="name">Before/After Comparisons</field>
+    <field name="res_model">gt.slotting.comparison</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_comparison" name="Before/After Comparisons" parent="menu_analytics" action="action_comparison" />
+  <record id="view_comparison_line_list" model="ir.ui.view">
+    <field name="name">gt.slotting.comparison.line.view_comparison_line_list</field>
+    <field name="model">gt.slotting.comparison.line</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="comparison_id" />
+        <field name="product_id" />
+        <field name="baseline_events" />
+        <field name="followup_events" />
+        <field name="baseline_seconds_per_pick" />
+        <field name="followup_seconds_per_pick" />
+        <field name="normalized_daily_seconds_saved" />
+      </list>
+    </field>
+  </record>
+  <record id="view_comparison_wizard" model="ir.ui.view">
+    <field name="name">comparison.wizard.form</field>
+    <field name="model">gt.slotting.comparison.wizard</field>
+    <field name="arch" type="xml">
+      <form string="Validate Before/After Comparison">
+        <group>
+          <field name="warehouse_id" />
+          <field name="baseline_id" domain="[('warehouse_id','=',warehouse_id),('state','=','completed')]" />
+          <field name="followup_id" domain="[('warehouse_id','=',warehouse_id),('state','=','completed')]" />
+          <field name="recommendation_ids" widget="many2many_tags" domain="[('warehouse_id','=',warehouse_id),('workflow_state','=','completed')]" />
+          <field name="validation" />
+        </group>
+        <p>Select a fixed product cohort of completed relocations between the two analysis windows. Missing or incompatible data blocks generation.</p>
+        <footer>
+          <button name="action_validate" type="object" string="Validate assumptions" />
+          <button name="action_generate" type="object" string="Generate comparison" class="btn-primary" />
+          <button special="cancel" string="Cancel" />
+        </footer>
+      </form>
+    </field>
+  </record>
+  <record id="action_comparison_wizard" model="ir.actions.act_window">
+    <field name="name">Generate Comparison</field>
+    <field name="res_model">gt.slotting.comparison.wizard</field>
+    <field name="view_mode">form</field>
+  </record>
+  <record id="action_comparison_wizard" model="ir.actions.act_window">
+    <field name="target">new</field>
+  </record>
+  <menuitem id="menu_comparison_wizard" name="Generate Comparison" parent="menu_analytics" action="action_comparison_wizard" groups="group_planner" />
+  <record id="view_schedule_execution_list" model="ir.ui.view">
+    <field name="name">gt.slotting.schedule.execution.view_schedule_execution_list</field>
+    <field name="model">gt.slotting.schedule.execution</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="policy_id" />
+        <field name="company_id" />
+        <field name="warehouse_id" />
+        <field name="occurrence" />
+        <field name="attempted_at" />
+        <field name="state" />
+        <field name="run_id" />
+        <field name="plan_id" />
+        <field name="completed_at" />
+        <field name="skipped_occurrences" />
+        <field name="failure_summary" />
+      </list>
+    </field>
+  </record>
+  <record id="view_schedule_execution_form" model="ir.ui.view">
+    <field name="name">gt.slotting.schedule.execution.view_schedule_execution_form</field>
+    <field name="model">gt.slotting.schedule.execution</field>
+    <field name="arch" type="xml">
+      <form create="0" edit="0" delete="0">
+        <sheet>
+          <group col="4">
+            <field name="policy_id" />
+            <field name="company_id" />
+            <field name="warehouse_id" />
+            <field name="occurrence" />
+            <field name="attempted_at" />
+            <field name="state" />
+            <field name="run_id" />
+            <field name="plan_id" />
+            <field name="completed_at" />
+            <field name="skipped_occurrences" />
+            <field name="failure_summary" />
+            <field name="activity_ids" />
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="view_schedule_execution_search" model="ir.ui.view">
+    <field name="name">gt.slotting.schedule.execution.view_schedule_execution_search</field>
+    <field name="model">gt.slotting.schedule.execution</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="warehouse_id" />
+        <field name="policy_id" />
+        <field name="state" />
+      </search>
+    </field>
+  </record>
+  <record id="action_schedule_execution" model="ir.actions.act_window">
+    <field name="name">Scheduled Execution History</field>
+    <field name="res_model">gt.slotting.schedule.execution</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_schedule_execution" name="Scheduled Execution History" parent="menu_monitoring" action="action_schedule_execution" />
+  <record id="view_policy_schedule" model="ir.ui.view">
+    <field name="name">policy.scheduling</field>
+    <field name="model">gt.slotting.policy</field>
+    <field name="arch" type="xml">
+      <xpath expr="//sheet" position="inside">
+        <group string="Optional scheduled advisory analysis" groups="gt_warehouse_slotting_advisor.group_manager" col="4">
+          <field name="execution_user_id" />
+          <field name="schedule_source_ids" widget="many2many_tags" />
+          <field name="schedule_frequency" />
+          <field name="schedule_hour" />
+          <field name="schedule_weekday" />
+          <field name="schedule_monthday" />
+          <field name="schedule_timezone" />
+          <field name="schedule_generate_plan" />
+          <field name="notify_manager" />
+          <field name="schedule_started_at" />
+          <field name="next_execution_at" />
+          <field name="last_attempt_at" />
+          <field name="last_success_at" />
+          <field name="latest_execution_status" />
+          <field name="latest_failure" />
+          <p>Both policy and global Scheduled Action are disabled by default. Explicitly enable both. Only the latest missed occurrence is processed. Advisory analysis never approves recommendations or moves stock. Execution results persist with the native cron transaction.</p>
+        </group>
+      </xpath>
+    </field>
+    <field name="inherit_id" ref="view_policy_form" />
+  </record>
+</odoo>
