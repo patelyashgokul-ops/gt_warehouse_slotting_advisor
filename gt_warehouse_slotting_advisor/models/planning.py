@@ -196,12 +196,17 @@ class Plan(models.Model):
                                      ledger.rack_ids(o['destination_id']) & rack_ids]))
             candidates.sort(key=rank_key)
             forced_destination = (forced or {}).get(key)
+            selected_candidate = candidates[0] if candidates else None
             if forced_destination:
                 forced_candidate = next((c for c in candidates if c['destination_id'] == forced_destination), None)
                 if forced_candidate:
-                    candidates = [forced_candidate] + [c for c in candidates if c != forced_candidate]
+                    # Preserve financial ranking even when a planner requests a different selection.
+                    selected_candidate = forced_candidate
+                    candidates = sorted(([c for c in candidates if c != forced_candidate]
+                        [:policy['candidate_count'] - 1] + [forced_candidate]), key=rank_key)
                 else:
                     candidates = []
+                    selected_candidate = None
                     codes.append('NO_FEASIBLE_DESTINATION')
             candidates = candidates[:policy['candidate_count']]
             if not candidates and not codes:
@@ -212,14 +217,14 @@ class Plan(models.Model):
                 history=dict(events=h.events, picks_per_day=h.picks_per_day, last_pick=str(h.last_pick),
                              abc=h.abc) if h else None, warnings=warnings, reasons=sorted(set(codes)),
                 rejected=dict(rejected), candidates=candidates, priority=priority_number,
-                forced_destination=forced_destination,
+                forced_destination=forced_destination, selected_destination=selected_candidate['destination_id'] if selected_candidate else None,
                 assumptions=['Full eligible source SKU; fixed orientation; no geometric packing guarantee',
                     'Estimated operational labor value, not guaranteed cash savings',
                     'Independent advisory scenario; alternatives require a new revision and live validation',
                     'No outgoing capacity credited; deterministic greedy heuristic, not globally optimal'])
-            rows.append(dict(key=key, snapshot=snapshot, candidates=candidates, history=h, sku=sku))
+            rows.append(dict(key=key, snapshot=snapshot, candidates=candidates, selected=selected_candidate, history=h, sku=sku))
             if candidates:
-                dest = candidates[0]['destination_id']
+                dest = selected_candidate['destination_id']
                 obligation = dict(key='simulation:%s:%s' % key, kind='simulated', product_id=product_id,
                     source_id=source_id, destination_id=dest, quantity=sku['executable'])
                 chosen.append(obligation)
@@ -245,7 +250,7 @@ class Plan(models.Model):
             targets.add(o['destination_id'])
             replay.add(o)
         currency = run.company_id.currency_id
-        selected = [r['candidates'][0]['financial'] for r in rows if r['candidates']]
+        selected = [r['selected']['financial'] for r in rows if r['selected']]
         revision = (existing.revision + 1) if existing else 1
         plan = self._insert(run, [dict(name='%s/P%03d' % (run.name, revision), run_id=run.id,
             predecessor_id=predecessor.id if predecessor else False, revision=revision, state='completed',
@@ -265,7 +270,7 @@ class Plan(models.Model):
         rec_values = []
         for i, row in enumerate(rows, 1):
             product, source = row['key']
-            c = row['candidates'][0] if row['candidates'] else None
+            c = row['selected']
             f = c['financial'] if c else {}
             h = row['history']
             rec_values.append(dict(name='%s/%04d' % (plan.name, i), plan_id=plan.id, product_id=product,
@@ -286,7 +291,7 @@ class Plan(models.Model):
                 f = c['financial']
                 candidate_values.append(dict(plan_id=plan.id, recommendation_id=rec.id,
                     product_id=rec.product_id.id, destination_id=c['destination_id'], rank=rank,
-                    selected=rank == 1, currency_id=currency.id, snapshot=c,
+                    selected=c == row['selected'], currency_id=currency.id, snapshot=c,
                     seconds_saved=f['seconds_saved'], labor_value=currency.round(f['labor_value']),
                     relocation_cost=currency.round(f['relocation_cost']), net_benefit=currency.round(f['net_benefit']),
                     payback=f['payback'], roi=f['roi'] or 0, roi_defined=f['roi'] is not None,
@@ -318,7 +323,7 @@ class Plan(models.Model):
     def _explain(self, row, currency):
         if not row['candidates']:
             return _('No relocation recommended. Reasons: %s. Review physical profiles, stock, inbound obligations and policy; generate a new revision.') % ', '.join(row['snapshot']['reasons'])
-        c, h = row['candidates'][0], row['history']
+        c, h = row['selected'], row['history']
         f = c['financial']
         return _('%(picks).4f physical source-bin picks per working day; %(seconds).2f seconds saved per pick. '
                  'The complete eligible quantity passes fixed-orientation fit, bin and parent-rack capacity, category and mixing checks. '
@@ -384,7 +389,7 @@ class Candidate(models.Model):
     _destination_unique = models.Constraint('UNIQUE(recommendation_id,destination_id)', 'Duplicate destination.')
     _rank_unique = models.Constraint('UNIQUE(recommendation_id,rank)', 'Duplicate candidate rank.')
     _rank_range = models.Constraint('CHECK(rank BETWEEN 1 AND 3)', 'At most three ranked alternatives.')
-    _selected_rank = models.Constraint('CHECK(NOT selected OR rank=1)', 'Only the first alternative may be selected.')
+    _selected_unique = models.UniqueIndex('(recommendation_id) WHERE selected IS TRUE', 'Only one selected destination is allowed.')
 
     def action_evaluate_revision(self):
         self.ensure_one()

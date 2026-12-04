@@ -27,7 +27,7 @@
           <button name="action_revision" type="object" string="Recalculate New Revision" groups="gt_warehouse_slotting_advisor.group_planner" />
         </header>
         <sheet>
-          <div class="alert alert-info">Advisory scenario only. Capacity is not reserved. Alternative feasibility is a generation-time snapshot; choosing another bin requires a new revision. Estimated labor value is not guaranteed cash savings.</div>
+          <div class="alert alert-info" role="status">Advisory scenario only. Capacity is not reserved. Alternative feasibility is a generation-time snapshot; choosing another bin requires a new revision. Estimated labor value is not guaranteed cash savings.</div>
           <group>
             <field name="name" />
             <field name="run_id" />
@@ -99,7 +99,7 @@
       <form create="0" edit="0" delete="0">
         <header />
         <sheet>
-          <div class="alert alert-info">Advisory scenario only. Capacity is not reserved. Alternative feasibility is a generation-time snapshot; choosing another bin requires a new revision. Estimated labor value is not guaranteed cash savings.</div>
+          <div class="alert alert-info" role="status">Advisory scenario only. Capacity is not reserved. Alternative feasibility is a generation-time snapshot; choosing another bin requires a new revision. Estimated labor value is not guaranteed cash savings.</div>
           <group>
             <field name="product_id" />
             <field name="abc" />
@@ -173,7 +173,7 @@
           <button name="action_evaluate_revision" type="object" string="Recalculate New Revision" groups="gt_warehouse_slotting_advisor.group_planner" />
         </header>
         <sheet>
-          <div class="alert alert-info">Advisory scenario only. Capacity is not reserved. Alternative feasibility is a generation-time snapshot; choosing another bin requires a new revision. Estimated labor value is not guaranteed cash savings.</div>
+          <div class="alert alert-info" role="status">Advisory scenario only. Capacity is not reserved. Alternative feasibility is a generation-time snapshot; choosing another bin requires a new revision. Estimated labor value is not guaranteed cash savings.</div>
           <group>
             <field name="rank" />
             <field name="selected" />

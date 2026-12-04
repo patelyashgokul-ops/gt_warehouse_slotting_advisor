@@ -109,7 +109,7 @@ class TestPlanning(SlottingFixture):
         self.assertEqual(plan.labor_value,rec.labor_value)
         self.assertTrue(plan.snapshot['final_replay_passed'])
         self.assertEqual(before,self.safety())
-        self.assertEqual(plan.with_user(self.users['viewer']).read_group([],['net_benefit:sum'],[])[0]['net_benefit'],plan.net_benefit)
+        self.assertEqual(plan.with_user(self.users['viewer'])._read_group([],[],['net_benefit:sum'])[0][0],plan.net_benefit)
         _logger.info('PHASE3_THREE_CANDIDATES %s', json.dumps(rec.snapshot))
         _logger.info('PHASE3_STOCK_SAFETY unchanged=True quants=%s transfers=%s moves=%s',len(before['quants']),len(before['transfers']),len(before['moves']))
 
@@ -171,6 +171,9 @@ class TestPlanning(SlottingFixture):
         self.assertEqual(self.env['gt.slotting.plan'].search_count([('run_id','=',run.id)]),1)
         # SQL UNIQUE(run_id,revision) is the second layer behind transaction advisory locking.
         self.assertEqual(len(one.recommendation_ids),1)
+        with self.env.registry.cursor() as concurrent:
+            concurrent.execute('SELECT pg_try_advisory_xact_lock(%s,%s)',[5403,run.id])
+            self.assertFalse(concurrent.fetchone()[0])
 
     def test_T312_T318_live_destination_filters(self):
         run = self.setup_plan()
@@ -358,3 +361,120 @@ class TestPlanning(SlottingFixture):
             evaluated_candidates=plan.evaluated_candidates, recommendations=plan.recommended_count,
             blocked=plan.blocked_count,seconds=time.monotonic()-start,queries=self.cr.sql_log_count-queries,
             limitation='Small functional fixture only; representative benchmark required separately')))
+
+    def test_T304_packaged_source(self):
+        run = self.setup_plan()
+        package = self.env['stock.package'].create({})
+        self.stock(qty=1,package_id=package)
+        rec = self.generate(run).recommendation_ids
+        self.assertEqual(rec.state,'blocked')
+        self.assertIn('SOURCE_PACKAGED_STOCK',rec.snapshot['reasons'])
+
+    def test_T314_T315_destination_semantics(self):
+        run = self.setup_plan(alternatives=1)
+        dp = self.Location.search([('location_id','=',self.destination.id)])
+        dp.write({'destination_eligible':False})
+        child = self.env['stock.location'].create(dict(name='Sub-bin',usage='internal',
+            location_id=self.destination.id,company_id=self.company.id))
+        rec = self.generate(run).recommendation_ids
+        self.assertEqual(rec.state,'blocked')
+        self.assertFalse(rec.candidate_ids)
+        self.assertNotIn(child,rec.candidate_ids.destination_id)
+
+    def test_T319_dimension_fit_end_to_end(self):
+        run = self.setup_plan(alternatives=1)
+        self.Product.search([('product_id','=',self.product.id)]).write({'length':3})
+        rec = self.generate(run).recommendation_ids
+        self.assertEqual(rec.state,'blocked')
+        self.assertIn('INVALID_PRODUCT_MEASUREMENTS',rec.snapshot['rejected'])
+
+    def test_T321_weight_limit_end_to_end(self):
+        run = self.setup_plan(alternatives=1)
+        self.Location.search([('location_id','=',self.destination.id)]).write({'max_weight':100})
+        rec = self.generate(run).recommendation_ids
+        self.assertEqual(rec.state,'blocked')
+        self.assertIn('BIN_OVER_CAPACITY',rec.snapshot['rejected'])
+
+    def test_T325_mixing_end_to_end(self):
+        run = self.setup_plan(alternatives=1)
+        other = self.env['product.product'].create({'name':'Incompatible occupant','is_storable':True})
+        self.physical_profile(product=other)
+        self.stock(product=other,location=self.destination,qty=1)
+        rec = self.generate(run).recommendation_ids.filtered(lambda r:r.source_id==self.bin)
+        self.assertEqual(rec.state,'blocked')
+        self.assertIn('MIXING_RESTRICTION',rec.snapshot['rejected'])
+
+    def test_T326_native_storage_end_to_end(self):
+        run = self.setup_plan(alternatives=1)
+        category = self.env['stock.storage.category'].create(dict(name='Native SKU cap',max_weight=1000,
+            allow_new_product='mixed',product_capacity_ids=[Command.create(dict(product_id=self.product.id,quantity=100))]))
+        self.destination.write({'storage_category_id':category.id})
+        rec = self.generate(run).recommendation_ids
+        self.assertEqual(rec.state,'blocked')
+        self.assertIn('STORAGE_CATEGORY_RESTRICTION',rec.snapshot['rejected'])
+
+    def test_T327_unknown_rack_capacity(self):
+        run = self.setup_plan(alternatives=1)
+        self.Location.search([('location_id','=',self.rack.id)]).write({'max_weight':0})
+        rec = self.generate(run).recommendation_ids
+        self.assertEqual(rec.state,'blocked')
+        self.assertIn('UNKNOWN_PHYSICAL_LOAD',rec.snapshot['rejected'])
+
+    def test_T331_T333_actual_partial_receipt_backorder(self):
+        run = self.setup_plan(alternatives=1)
+        picking = self.env['stock.picking'].create(dict(picking_type_id=self.warehouse.in_type_id.id,
+            location_id=self.env.ref('stock.stock_location_suppliers').id,
+            location_dest_id=self.destination.id,company_id=self.company.id))
+        move = self.inbound(qty=100,picking_id=picking.id)
+        picking.action_confirm()
+        move.move_line_ids.unlink()
+        self.env['stock.move.line'].create(dict(move_id=move.id,picking_id=picking.id,product_id=self.product.id,
+            uom_id=self.product.uom_id.id,quantity=40,picked=True,location_id=move.location_id.id,
+            location_dest_id=self.destination.id,company_id=self.company.id))
+        picking.with_context(skip_backorder=True).button_validate()
+        self.assertEqual(picking.state,'done')
+        backorder = self.env['stock.picking'].search([('backorder_id','=',picking.id)])
+        self.assertTrue(backorder)
+        obligations = self.env['gt.slotting.obligations']._collect(run)
+        self.assertEqual(sum(o['quantity'] for o in obligations),60)
+        live = self.env['gt.slotting.measurement']._measure(run,run._locations())
+        self.assertEqual(live['skus'][(self.product.id,self.destination.id)]['physical'],40)
+        self.assertTrue(all(o['move_id'] not in picking.move_ids.ids for o in obligations))
+
+    def test_T336_outbound_never_releases_capacity(self):
+        run = self.setup_plan(alternatives=1)
+        self.stock(location=self.destination,qty=100)
+        self.inbound(source=self.destination,destination=self.customer,qty=100)
+        rec = self.generate(run).recommendation_ids.filtered(lambda r:r.source_id==self.bin)
+        self.assertEqual(rec.state,'blocked')
+        self.assertIn('BIN_OVER_CAPACITY',rec.snapshot['rejected'])
+
+    def test_T342_incoming_mixing(self):
+        run = self.setup_plan(alternatives=1)
+        other = self.env['product.product'].create({'name':'Incoming incompatible','is_storable':True})
+        self.physical_profile(product=other)
+        self.inbound(product=other,qty=1)
+        rec = self.generate(run).recommendation_ids
+        self.assertEqual(rec.state,'blocked')
+        self.assertIn('MIXING_RESTRICTION',rec.snapshot['rejected'])
+
+    def test_unknown_parent_inbound(self):
+        run = self.setup_plan(alternatives=1)
+        self.inbound(destination=self.rack,qty=1)
+        rec = self.generate(run).recommendation_ids
+        self.assertEqual(rec.state,'blocked')
+        self.assertIn('UNKNOWN_INBOUND_CAPACITY',rec.snapshot['rejected'])
+
+    def test_T373_single_candidate(self):
+        run = self.setup_plan(alternatives=1)
+        self.assertEqual(len(self.generate(run).recommendation_ids.candidate_ids),1)
+
+    def test_T396_T397_company_scope(self):
+        run = self.setup_plan()
+        plan = self.generate(run)
+        viewer = self.users['viewer']
+        viewer.write({'company_ids':[Command.link(self.other_company.id)]})
+        scope = dict(allowed_company_ids=self.other_company.ids)
+        for model in [plan,plan.recommendation_ids,plan.recommendation_ids.candidate_ids]:
+            self.rejects(lambda model=model:model.with_user(viewer).with_context(**scope).read(['snapshot']))
+        self.assertFalse(self.env['gt.slotting.plan'].with_user(viewer).with_context(**scope)._read_group([],[],['net_benefit:sum'])[0][0])
