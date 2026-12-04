@@ -3,6 +3,7 @@ import json
 import logging
 import platform
 import time
+import faulthandler
 from unittest.mock import patch
 
 from odoo.tests import tagged
@@ -23,6 +24,10 @@ class TestBenchmark(SlottingFixture):
         cls.users['planner'].write({'group_ids': [(4, cls.env.ref('stock.group_stock_user').id)]})
 
     def test_batch_1000_products_100_bins_10000_done_lines(self):
+        diagnostic=open('.test/warehouse_slotting_advisor/phase_04/performance_thread.txt','w')
+        self.addCleanup(diagnostic.close)
+        faulthandler.dump_traceback_later(90,repeat=True,file=diagnostic)
+        self.addCleanup(faulthandler.cancel_dump_traceback_later)
         setup_start = time.monotonic()
         run = self.request()
         locations = self.env['stock.location'].create([dict(name='Benchmark bin %04d' % i,
@@ -52,6 +57,7 @@ class TestBenchmark(SlottingFixture):
             self.env['stock.move.line'].create([dict(move_id=m.id, picking_id=picking.id,
                 product_id=m.product_id.id, uom_id=m.uom_id.id, quantity=1, picked=True,
                 location_id=m.location_id.id, location_dest_id=customer.id) for m in moves[offset:offset + 100] for _ in range(10)])
+            _logger.info('PHASE4_BENCH_STAGE historical_lines_created=%s setup_seconds=%.3f',min(offset+100,len(moves))*10,time.monotonic()-setup_start)
         picking.button_validate()
         self.assertEqual(picking.state, 'done')
         picking.date_done = '2026-11-15 12:00:00'

@@ -342,6 +342,8 @@ class Picking(models.Model):
 
     def write(self, values):
         linked = self._slotting_linked()
+        if not linked and not {'slotting_recommendation_id','slotting_commitment_id'} & values.keys():
+            return super().write(values)
         if not _SERVICE.get() and ({'slotting_recommendation_id', 'slotting_commitment_id'} & values.keys()
                 or linked and {'company_id', 'picking_type_id', 'location_id', 'location_dest_id', 'backorder_id', 'state'} & values.keys()):
             raise AccessError(_('Approved transfer identity and workflow cannot be assigned directly.'))
@@ -420,6 +422,8 @@ class Move(models.Model):
     def write(self, values):
         linked = self._slotting_pickings()
         target = self.env['stock.picking'].browse(values.get('picking_id'))._slotting_linked()
+        if not linked and not target and not {'move_orig_ids','move_dest_ids'} & values.keys():
+            return super().write(values)
         protected = {'company_id', 'picking_id', 'picking_type_id', 'product_id', 'product_uom_qty', 'uom_id',
             'location_id', 'location_dest_id', 'restrict_partner_id', 'move_orig_ids', 'move_dest_ids', 'is_inventory', 'is_scrap',
             'warehouse_id', 'rule_id', 'route_ids', 'procure_method', 'origin_returned_move_id'}
@@ -507,6 +511,8 @@ class MoveLine(models.Model):
         parents = self.env['stock.picking'].browse([v['picking_id'] for v in vals_list if v.get('picking_id')])
         moves = self.env['stock.move'].browse([v['move_id'] for v in vals_list if v.get('move_id')])
         linked = (parents | moves.picking_id)._slotting_linked()
+        if not linked:
+            return super().create(vals_list)
         if linked and any(p.state in ('done', 'cancel') for p in linked):
             raise AccessError(_('Completed relocation lines cannot be added.'))
         with self.env.cr.savepoint():
@@ -521,6 +527,8 @@ class MoveLine(models.Model):
         linked = self._slotting_pickings()
         target = self.env['stock.picking'].browse(values.get('picking_id'))._slotting_linked()
         target |= self.env['stock.move'].browse(values.get('move_id'))._slotting_pickings()
+        if not linked and not target:
+            return super().write(values)
         protected = {'move_id', 'picking_id', 'company_id', 'product_id', 'uom_id', 'location_id',
             'location_dest_id', 'lot_id', 'lot_name', 'owner_id', 'package_id', 'result_package_id', 'quant_id'}
         if (linked or target) and not _SERVICE.get() and (protected & values.keys() or 'state' in values):
