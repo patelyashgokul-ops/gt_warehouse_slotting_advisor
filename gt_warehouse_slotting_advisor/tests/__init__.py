@@ -3,3 +3,4 @@ from . import test_analytics
 from . import test_benchmark
 from . import test_demo
 from . import test_planning
+from . import test_approval
