@@ -1,5 +1,6 @@
 """Independent PostgreSQL transactions, real business operations, whole retry."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from threading import Barrier
 import json
 import logging
@@ -34,13 +35,13 @@ class TestSlottingConcurrency(TransactionCase):
         barrier=Barrier(2)
         registry=self.registry
 
-        def worker(index):
+        def worker(index, attempts):
             _logger.info('CONCURRENCY worker start %s',index)
             retries=0
             start=time.monotonic()
             for attempt in range(4):
-                with registry.cursor() as cr:
-                    env=api.Environment(cr,data['users'][index],{'allowed_company_ids':[data['company']]})
+                cr,env=attempts[attempt]
+                try:
                     rec=env['gt.slotting.recommendation'].browse(data['recs'][index])
                     # Establish both RR snapshots before allowing either operation.
                     _=rec.workflow_state
@@ -58,14 +59,28 @@ class TestSlottingConcurrency(TransactionCase):
                     except ValidationError as exc:
                         cr.rollback()
                         return dict(outcome='blocked',reason=str(exc),retries=retries,seconds=time.monotonic()-start)
+                finally:
+                    cr.rollback()
             raise AssertionError('Whole-transaction retry budget exhausted')
 
         with open('.test/warehouse_slotting_advisor/phase_04/thread_diagnostics.txt','w') as diagnostic:
             faulthandler.dump_traceback_later(25,file=diagnostic)
             try:
-                with ThreadPoolExecutor(max_workers=2) as pool:
-                    futures=[pool.submit(worker,i) for i in range(2)]
-                    return [f.result(timeout=45) for f in futures]
+                with ExitStack() as resources:
+                    # Module loading holds Registry._lock on the test runner
+                    # thread. Initialize independent cursor transactions here;
+                    # thereafter each cursor belongs exclusively to one worker.
+                    attempts=[]
+                    for index in range(2):
+                        batch=[]
+                        for attempt in range(4):
+                            cr=resources.enter_context(registry.cursor())
+                            env=api.Environment(cr,data['users'][index],{'allowed_company_ids':[data['company']]})
+                            batch.append((cr,env))
+                        attempts.append(batch)
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        futures=[pool.submit(worker,i,attempts[i]) for i in range(2)]
+                        return [f.result(timeout=45) for f in futures]
             finally:
                 faulthandler.cancel_dump_traceback_later()
 
