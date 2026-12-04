@@ -283,7 +283,9 @@ class RecommendationApproval(models.Model):
             if self.workflow_state == 'completed' or (self.picking_id and self.picking_id.state == 'done'):
                 raise ValidationError(_('Completed relocation history cannot be cancelled.'))
             if self.picking_id and self.picking_id.state != 'cancel':
-                self.picking_id.action_cancel()
+                from .stock_execution import stock_service
+                with stock_service():
+                    self.picking_id.action_cancel()
             if self.picking_id and any(m.state != 'cancel' for m in self.picking_id.move_ids):
                 raise ValidationError(_('Outstanding stock obligations must be cancelled first.'))
             if self.commitment_id.state in ACTIVE:
@@ -316,6 +318,11 @@ class DecisionWizard(models.TransientModel):
     decision = fields.Selection([(v, v.title()) for v in ('approve', 'reject', 'defer', 'cancel')], required=True)
     reason = fields.Text(string='Reason / manager comment')
     review_date = fields.Date()
+    quantity = fields.Float(related='recommendation_id.quantity', readonly=True)
+    source_id = fields.Many2one(related='recommendation_id.source_id', readonly=True)
+    destination_id = fields.Many2one(related='recommendation_id.destination_id', readonly=True)
+    net_benefit = fields.Float(related='recommendation_id.net_benefit', readonly=True)
+    latest_validation = fields.Json(related='recommendation_id.validation_evidence', readonly=True)
 
     def action_apply(self):
         self.ensure_one()

@@ -223,6 +223,8 @@ class Picking(models.Model):
 
     def action_cancel(self):
         linked = self._slotting_linked()
+        if linked and not _SERVICE.get():
+            raise ValidationError(_('Cancel this relocation from the manager decision wizard with a reason.'))
         for picking in linked:
             if picking.state == 'done':
                 raise ValidationError(_('Completed advisor relocations cannot be cancelled.'))
@@ -265,7 +267,7 @@ class Move(models.Model):
         target = self.env['stock.picking'].browse(values.get('picking_id'))._slotting_linked()
         protected = {'company_id', 'picking_id', 'picking_type_id', 'product_id', 'product_uom_qty', 'uom_id',
             'location_id', 'location_dest_id', 'restrict_partner_id', 'move_orig_ids', 'move_dest_ids', 'is_inventory', 'is_scrap'}
-        if (linked or target) and (protected & values.keys() or 'state' in values and not _SERVICE.get()):
+        if (linked or target) and not _SERVICE.get() and (protected & values.keys() or 'state' in values):
             raise AccessError(_('The approved stock movement cannot be modified.'))
         if linked and any(p.state in ('done', 'cancel') for p in linked) and {'quantity', 'picked', 'move_line_ids'} & values.keys():
             raise AccessError(_('Completed or cancelled relocation stock cannot be edited.'))
@@ -300,6 +302,12 @@ class Move(models.Model):
             linked._slotting_integrity()
             linked._slotting_sync()
             return result
+
+    def _recompute_state(self):
+        # Reservation quantity edits legitimately recompute move state. Callers
+        # still cannot assign state through public ORM write.
+        with stock_service():
+            return super()._recompute_state()
 
     def _action_done(self, cancel_backorder=False):
         linked = self._slotting_pickings()
