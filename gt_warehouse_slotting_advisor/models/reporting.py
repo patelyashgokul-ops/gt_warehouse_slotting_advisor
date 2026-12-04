@@ -100,7 +100,7 @@ class ExecutionReport(models.Model):
     _inherit = 'gt.slotting.recommendation'
 
     transfer_state = fields.Selection(related='picking_id.state', compute_sudo=False)
-    transfer_created_at = fields.Datetime(related='picking_id.create_date', compute_sudo=False)
+    transfer_created_at = fields.Datetime(related='picking_id.create_date', compute_sudo=False, string='Transfer created at')
     transfer_completed_at = fields.Datetime(related='picking_id.date_done', compute_sudo=False)
     approval_to_transfer_hours = fields.Float(compute='_compute_durations', aggregator=False)
     transfer_to_completion_hours = fields.Float(compute='_compute_durations', aggregator=False)
@@ -227,7 +227,11 @@ class Dashboard(models.AbstractModel):
         labels = dict(recs._fields['workflow_state'].selection)
         for key in ('pending','approved','transfer_created','in_progress','completed','stale','deferred','blocked'):
             d = rec_domain+[('workflow_state','=',key)]
-            card(key, labels[key],workflow.get(key,0),recs._name,d,_('Current workflow stage in the selected revision; completion requires verified full standard transfer execution.'))
+            if key == 'pending':
+                d.append(('state','=','recommended'))
+            if key == 'completed':
+                d.extend([('picking_id.state','=','done'),('commitment_id.state','=','fulfilled')])
+            card(key, labels[key],recs.search_count(d),recs._name,d,_('Current workflow stage in the selected revision; completion requires verified full standard transfer execution.'))
         card('blocked_calculation',_('Physically or financially blocked proposals'),recs.search_count(rec_domain+[('state','=','blocked')]),recs._name,rec_domain+[('state','=','blocked')],_('Selected revision recommendations with blocked calculation eligibility.'))
         for model, rel in (('gt.slotting.occupancy.line','occupancy_ids'),('gt.slotting.rack.line','rack_ids')):
             counts = self.env[model]._read_group([('run_id','=',run.id)],['readiness'],['__count'])
@@ -252,13 +256,17 @@ class Dashboard(models.AbstractModel):
                 approved=[('workflow_state','in',['approved','transfer_created','in_progress'])],
                 completed=[('workflow_state','=','completed')])
             for stage, extra in stages.items():
-                totals = recs._read_group(rec_domain+[('state','=','recommended')]+extra,[],['labor_value:sum','relocation_cost:sum','net_benefit:sum'])
-                labor,cost,net = totals[0] if totals else (0,0,0)
+                stage_domain = rec_domain+[('state','=','recommended')]+extra
+                if stage == 'completed':
+                    stage_domain.extend([('picking_id.state','=','done'),('commitment_id.state','=','fulfilled')])
+                totals = recs._read_group(stage_domain,[],['labor_value:sum','relocation_cost:sum','net_benefit:sum','projected_hours_snapshot:sum','daily_value_snapshot:sum'])
+                labor,cost,net,hours,daily = totals[0] if totals else (0,0,0,0,0)
+                known = not recs.search_count(stage_domain+[('snapshot_metrics_known','=',False)])
                 days = result['projection_days']
                 financial[stage] = dict(labor_value=labor or 0, relocation_cost=cost or 0, net_benefit=net or 0,
-                    payback=(cost/(labor/days)) if labor and days else None,
-                    projected_hours=labor/plan.snapshot['policy']['hourly_labor_cost'] if plan.snapshot['policy'].get('hourly_labor_cost') else None,
-                    action=action(recs._name,rec_domain+[('state','=','recommended')]+extra))
+                    payback=cost/daily if daily and known else None,
+                    projected_hours=hours if known else None,
+                    action=action(recs._name,stage_domain))
             result['financial'] = dict(currency=plan.currency_id.name, stages=financial,
                 label=_('Estimated benefits only; completed relocation estimates are not measured labor savings.'))
         return result
@@ -272,6 +280,9 @@ class SummaryCategory(models.Model):
 class RecommendationCategory(models.Model):
     _inherit = 'gt.slotting.recommendation'
     category_snapshot_id = fields.Integer(index=True)
+    projected_hours_snapshot = fields.Float(string='Projected labor hours (snapshot)')
+    daily_value_snapshot = fields.Float(string='Daily estimated labor value (snapshot)')
+    snapshot_metrics_known = fields.Boolean(help='False on legacy rows without independently stored raw portfolio measures.')
 
 
 class CategorySnapshot(models.AbstractModel):
@@ -300,12 +311,12 @@ class PlanCategorySnapshot(models.AbstractModel):
 
 class PlanActivities(models.Model):
     _name = 'gt.slotting.plan'
-    _inherit = ['gt.slotting.plan','mail.activity.mixin']
+    _inherit = ['gt.slotting.plan','mail.thread','mail.activity.mixin']
 
 
 class RunActivities(models.Model):
     _name = 'gt.slotting.run'
-    _inherit = ['gt.slotting.run','mail.activity.mixin']
+    _inherit = ['gt.slotting.run','mail.thread','mail.activity.mixin']
 
     def _action_run_transaction(self):
         result = super()._action_run_transaction()

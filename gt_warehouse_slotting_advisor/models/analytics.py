@@ -319,6 +319,7 @@ class Run(models.Model):
             reliable = 'unreliable' if product in unreliable else 'reliable' if count else 'zero'
             total_qty = quantities[product]
             summary.append(dict(product_id=product, category_name=by_id[product].categ_id.display_name,
+                                category_snapshot_id=by_id[product].categ_id.id,
                                 uom_id=by_id[product].uom_id.id, uom_name=by_id[product].uom_id.display_name,
                                 events=count, quantity=total_qty, history_status=reliable, **ranking[product]))
             if reliable != 'reliable':

@@ -103,7 +103,7 @@
     <field name="name">gt.slotting.occupancy.line.list</field>
     <field name="model">gt.slotting.occupancy.line</field>
     <field name="arch" type="xml">
-      <list create="0" edit="0" delete="0" decoration_danger="readiness == 'over'" decoration_warning="not complete">
+      <list create="0" edit="0" delete="0" decoration-danger="readiness == 'over'" decoration-warning="not complete">
         <field name="run_id" />
         <field name="warehouse_id" />
         <field name="location_id" />
@@ -144,7 +144,7 @@
     <field name="name">gt.slotting.rack.line.list</field>
     <field name="model">gt.slotting.rack.line</field>
     <field name="arch" type="xml">
-      <list create="0" edit="0" delete="0" decoration_danger="readiness == 'over'" decoration_warning="not complete">
+      <list create="0" edit="0" delete="0" decoration-danger="readiness == 'over'" decoration-warning="not complete">
         <field name="run_id" />
         <field name="company_id" />
         <field name="warehouse_id" />

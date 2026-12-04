@@ -214,7 +214,7 @@ class SchedulePolicy(models.Model):
 
 class ScheduleExecution(models.Model):
     _name = 'gt.slotting.schedule.execution'
-    _inherit = ['mail.activity.mixin']
+    _inherit = ['mail.thread','mail.activity.mixin']
     _description = 'Scheduled advisory execution occurrence'
     _order = 'occurrence desc, id desc'
     _check_company_auto = True
