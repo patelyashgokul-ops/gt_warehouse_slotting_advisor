@@ -56,6 +56,7 @@
     <field name="model">gt.slotting.product.summary</field>
     <field name="arch" type="xml">
       <graph string="Physical pick events" type="bar">
+        <field name="run_id" />
         <field name="abc" />
         <field name="events" type="measure" />
       </graph>
@@ -75,11 +76,22 @@
   <record id="action_product_summary" model="ir.actions.act_window">
     <field name="view_mode">list,form,graph,pivot</field>
   </record>
+  <record id="view_product_summary_run_search" model="ir.ui.view">
+    <field name="name">product_summary.analysis.search</field>
+    <field name="model">gt.slotting.product.summary</field>
+    <field name="arch" type="xml">
+      <xpath expr="//search" position="inside">
+        <field name="run_id" />
+      </xpath>
+    </field>
+    <field name="inherit_id" ref="view_product_summary_search" />
+  </record>
   <record id="view_velocity_line_graph" model="ir.ui.view">
     <field name="name">velocity_line.graph</field>
     <field name="model">gt.slotting.velocity.line</field>
     <field name="arch" type="xml">
       <graph string="Physical pick events" type="bar">
+        <field name="run_id" />
         <field name="product_id" />
         <field name="events" type="measure" />
       </graph>
@@ -98,6 +110,16 @@
   </record>
   <record id="action_velocity_line" model="ir.actions.act_window">
     <field name="view_mode">list,form,graph,pivot</field>
+  </record>
+  <record id="view_velocity_line_run_search" model="ir.ui.view">
+    <field name="name">velocity_line.analysis.search</field>
+    <field name="model">gt.slotting.velocity.line</field>
+    <field name="arch" type="xml">
+      <xpath expr="//search" position="inside">
+        <field name="run_id" />
+      </xpath>
+    </field>
+    <field name="inherit_id" ref="view_velocity_line_search" />
   </record>
   <record id="view_occupancy_line_list" model="ir.ui.view">
     <field name="name">gt.slotting.occupancy.line.list</field>
