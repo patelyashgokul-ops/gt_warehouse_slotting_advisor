@@ -70,6 +70,10 @@ class Ledger:
         self.profiles = profiles
         self.locations = locations
         self.obligations = []
+        self.simulated_count = 0
+        self._bin_kinds = {}
+        self._rack_kinds = {}
+        self._bin_totals = {}
         self._racks_by_location = {}
         for rid, rack in live['racks'].items():
             for lid in rack['measurements']['member_location_ids']:
@@ -89,6 +93,11 @@ class Ledger:
         source = obligation['source_id']
         product = obligation['product_id']
         qty = obligation['quantity']
+        kind = obligation['kind']
+        self.simulated_count += kind == 'simulated'
+        self._bin_kinds.setdefault(dest,set()).add(kind)
+        for rid in self.rack_ids(dest):
+            self._rack_kinds.setdefault(rid,set()).add(kind)
         profile = self.profiles.get(product)
         reliable = profile and profile.readiness == 'ready' and not obligation.get('unsupported')
         loc = self.locations.get(dest)
@@ -106,6 +115,10 @@ class Ledger:
             self.unknown_racks.update(self.rack_ids(dest))
             return
         weight, volume = qty * profile.effective_weight, qty * profile.effective_volume
+        totals = self._bin_totals.setdefault(dest, {})
+        total = totals.setdefault(kind, dict(volume=0,weight=0))
+        total['volume'] += volume
+        total['weight'] += weight
         for lid in targets:
             b = self.live['bins'][lid]
             b['occupied_weight'] += weight
@@ -132,3 +145,17 @@ class Ledger:
     def reasons(self, destination):
         return ['UNKNOWN_INBOUND_CAPACITY'] if (destination in self.unknown_bins or
             self.rack_ids(destination) & self.unknown_racks) else []
+
+    def kinds(self, destination):
+        result = set(self._bin_kinds.get(destination, set()))
+        for rid in self.rack_ids(destination):
+            result.update(self._rack_kinds.get(rid,set()))
+        return result
+
+    def snapshot(self, destination):
+        # Global records remain identifiable in the immutable plan's pending/simulated
+        # arrays. Prefix captures exactly which simulated allocations existed here.
+        return dict(destination_id=destination, rack_ids=sorted(self.rack_ids(destination)),
+            bin_totals=deepcopy(self._bin_totals.get(destination, {})),
+            simulated_prefix=self.simulated_count,
+            references='plan.snapshot.pending plus plan.snapshot.simulated[:simulated_prefix], filtered by destination/rack scope')

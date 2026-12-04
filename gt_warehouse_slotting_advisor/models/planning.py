@@ -206,11 +206,10 @@ class Plan(models.Model):
                                 rejected['INSUFFICIENT_BIN_' + dimension.upper()] += 1
                         if 'RACK_OVER_CAPACITY' in result['reasons']:
                             rejected['INSUFFICIENT_RACK_LOAD'] += 1
-                        affected = [o for o in ledger.obligations if o['destination_id'] == dest or
-                                    ledger.rack_ids(o['destination_id']) & ledger.rack_ids(dest)]
-                        if any(o['kind'] == 'pending' for o in affected):
+                        affected_kinds = ledger.kinds(dest)
+                        if 'pending' in affected_kinds:
                             rejected['PENDING_INBOUND_CAPACITY_CONFLICT'] += 1
-                        if any(o['kind'] == 'simulated' for o in affected):
+                        if 'simulated' in affected_kinds:
                             rejected['COMPETING_RECOMMENDATION'] += 1
                         continue
                     f = financial(h.picks_per_day, sp.access_seconds, dp.access_seconds, policy)
@@ -234,8 +233,7 @@ class Plan(models.Model):
                         physical=live['bins'][dest]['measurements'],
                         occupied_volume=b['occupied_volume'], occupied_weight=b['occupied_weight'],
                         destination_profile=self._location_snapshot(dp),
-                        obligations=[dict(o) for o in ledger.obligations if o['destination_id'] == dest or
-                                     ledger.rack_ids(o['destination_id']) & rack_ids]))
+                        obligations=ledger.snapshot(dest)))
             candidates.sort(key=rank_key)
             forced_destination = (forced or {}).get(key)
             selected_candidate = candidates[0] if candidates else None
