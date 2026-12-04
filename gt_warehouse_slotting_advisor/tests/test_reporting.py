@@ -480,6 +480,31 @@ class TestReporting(SlottingFixture):
             self.rejects(lambda:self.env['gt.slotting.dashboard'].with_user(self.users[role]).with_context(sudo=True,slotting_service=True).get_dashboard())
         self.assertFalse(self.env['gt.slotting.recommendation'].fields_get()['labor_value'].get('aggregator'))
 
+    def test_P5_T081_two_company_native_scheduler_isolation(self):
+        policy=self.enable_schedule()
+        user=self.env['res.users'].create(dict(name='Scheduled Company B manager',login='p5_schedule_company_b',
+            company_id=self.other_company.id,company_ids=[Command.set([self.other_company.id])],
+            slotting_warehouse_ids=[Command.set([self.warehouse_b.id])],group_ids=[Command.set([
+                self.env.ref('base.group_user').id,self.env.ref('stock.group_stock_user').id,
+                self.env.ref('gt_warehouse_slotting_advisor.group_manager').id])]))
+        other=self.env(user=user.id,context={'allowed_company_ids':[self.other_company.id]},su=False)
+        with patch.object(fields.Datetime,'now',return_value=datetime(2026,12,1)):
+            policy_b=other['gt.slotting.policy'].create(dict(name='Company B schedule',company_id=self.other_company.id,
+                warehouse_id=self.warehouse_b.id,manager_id=user.id,execution_user_id=user.id,
+                picking_type_ids=[Command.set([self.warehouse_b.out_type_id.id])],schedule_source_ids=[Command.set([self.warehouse_b.lot_stock_id.id])],scheduled_analysis=True))
+        before=self.safety()
+        with patch.object(fields.Datetime,'now',return_value=datetime(2026,12,4,3)):
+            self.env['gt.slotting.policy']._cron_analyze()
+        jobs=self.env['gt.slotting.schedule.execution'].search([('policy_id','in',[policy.id,policy_b.id])])
+        self.assertEqual(len(jobs),2)
+        self.assertTrue(all(j.state=='completed' for j in jobs))
+        for j in jobs:
+            self.assertEqual(j.company_id,j.run_id.company_id)
+            self.assertEqual(j.warehouse_id,j.run_id.warehouse_id)
+            self.assertEqual(j.run_id.requested_by,j.policy_id.execution_user_id)
+        self.assertEqual(before,self.safety())
+        self.rejects(lambda:jobs.filtered(lambda j:j.company_id==self.other_company).with_user(self.users['viewer']).export_data(['run_id/name']))
+
 
 def picking_data(picking):
     return dict(id=picking.id,state=picking.state,date_done=picking.date_done,
