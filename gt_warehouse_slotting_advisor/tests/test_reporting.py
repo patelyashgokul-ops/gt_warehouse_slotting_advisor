@@ -614,10 +614,19 @@ class TestReporting(SlottingFixture):
     def test_authorized_archived_warehouse_history_remains_readable(self):
         run=self.setup_plan(alternatives=1)
         before=self.dashboard(run_id=run.id)
+        policy=run.policy_id.with_user(self.users['manager'])
+        with patch.object(fields.Datetime,'now',return_value=datetime(2026,12,1)):
+            policy.write(dict(scheduled_analysis=True,execution_user_id=self.users['planner'].id,
+                schedule_source_ids=[Command.set(run.source_bin_ids.ids)]))
+        self.pick(quantities=[199])
         self.warehouse.active=False
         after=self.dashboard(run_id=run.id)
         self.assertEqual(self.cards(after)['products'],self.cards(before)['products'])
         self.assertIn('(archived)',next(w['name'] for w in after['warehouses'] if w['id']==self.warehouse.id))
+        job=policy._scheduled_occurrence(datetime(2026,12,4,3))
+        self.assertEqual(job.state,'failed')
+        self.assertFalse(job.run_id)
+        self.assertEqual(run.state,'completed')
 
 
 def picking_data(picking):
