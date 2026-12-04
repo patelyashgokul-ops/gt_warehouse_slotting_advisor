@@ -1,16 +1,17 @@
-Warehouse Slotting Advisor — Customer Guide Draft
-================================================
+Warehouse Slotting Advisor - Customer Guide
+===========================================
 
 Golok Technology · Odoo 20 Community · USD 179 · OPL-1
 Support: patelyash.gokul@gmail.com
 
-This draft describes the implemented MVP. Final customer-documentation and release
-review belongs to Phase 6. Consult the Phase 5 verification report for tested scope.
+This guide describes the implemented MVP. Read installation.rst for installation,
+upgrades and support, and calculation_reference.rst for formulas and examples.
+Check RELEASE_STATUS.rst before deploying a release candidate.
 
 Getting started
 ---------------
 Install the custom addon with the standard Inventory and Discuss/mail dependencies.
-Use the verified Odoo 20 source revision recorded in the technical handoff. Back up
+Use a supported Odoo 20 Community installation. Back up
 your database before an ordinary production upgrade. Test configuration and stock
 execution in a disposable database first.
 
