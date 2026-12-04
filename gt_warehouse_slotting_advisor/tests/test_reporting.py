@@ -442,6 +442,44 @@ class TestReporting(SlottingFixture):
         self.rejects(lambda:comparison._prepare(baseline,followup,unfinished))
         self.rejects(lambda:comparison._prepare(baseline,followup,rec|unfinished))
 
+    def test_P5_T038_T043_weighted_portfolio_not_individual_payback(self):
+        original=self.setup_plan(alternatives=2)
+        self.Location.search([('warehouse_id','=',self.warehouse.id),('profile_type','=','bin')]).write({'mixing_policy':'mixed'})
+        second=self.env['product.product'].create({'name':'Portfolio product two','is_storable':True})
+        self.physical_profile(product=second);self.stock(product=second,qty=20)
+        self.pick(product=second,quantities=[1]);self.pick(product=second,quantities=[1])
+        original.policy_id.with_user(self.users['manager']).write(dict(hourly_labor_cost=100,relocation_minutes=6,additional_expense=1,minimum_benefit=.01))
+        run=self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(company_id=self.company.id,
+            warehouse_id=self.warehouse.id,policy_id=original.policy_id.id,source_bin_ids=[Command.set(original.source_bin_ids.ids)],
+            date_start=original.date_start,date_end=original.date_end,working_days=1,analysis_tz='UTC'))
+        self.execute(run)
+        plan=self.generate(run)
+        recs=plan.recommendation_ids.filtered(lambda r:r.state=='recommended')
+        self.assertEqual(len(recs),2)
+        portfolio=self.dashboard(run_id=run.id)['financial']['stages']['proposed']
+        self.assertAlmostEqual(portfolio['relocation_cost'],22)
+        self.assertAlmostEqual(portfolio['payback'],22/(3*25/3600*100))
+        self.assertNotAlmostEqual(portfolio['payback'],sum(recs.mapped('payback')))
+        self.assertNotAlmostEqual(portfolio['payback'],sum(recs.mapped('payback'))/2)
+        _logger.info('P5_PORTFOLIO_SAMPLE %s',json.dumps(portfolio,default=str))
+
+    def test_P5_T041_T042_period_partition_and_context_security(self):
+        plan=self.generate(self.setup_plan(alternatives=1))
+        old=deepcopy(plan.snapshot)
+        plan.run_id.policy_id.with_user(self.users['manager']).write({'projection_working_days':90})
+        revision=self.env['gt.slotting.plan'].browse(plan.action_revision()['res_id'])
+        data=self.dashboard()
+        self.assertEqual(data['plan_id'],revision.id)
+        self.assertEqual(data['projection_days'],90)
+        self.assertEqual(plan.snapshot,old)
+        self.assertEqual(plan.snapshot['policy']['projection_working_days'],26)
+        self.assertEqual(data['financial']['stages']['proposed']['net_benefit'],revision.net_benefit)
+        for f in [dict(company_id=[self.company.id,self.other_company.id]),dict(plan_id=[plan.id,revision.id])]:
+            self.rejects(lambda:self.env['gt.slotting.dashboard'].with_user(self.users['viewer']).get_dashboard(f))
+        for role in ('operator','unauthorized'):
+            self.rejects(lambda:self.env['gt.slotting.dashboard'].with_user(self.users[role]).with_context(sudo=True,slotting_service=True).get_dashboard())
+        self.assertFalse(self.env['gt.slotting.recommendation'].fields_get()['labor_value'].get('aggregator'))
+
 
 def picking_data(picking):
     return dict(id=picking.id,state=picking.state,date_done=picking.date_done,

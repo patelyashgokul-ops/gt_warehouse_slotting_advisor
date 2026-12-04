@@ -226,6 +226,60 @@
     <field name="domain">[('plan_id.is_latest', '=', True), ('workflow_state', '!=', 'superseded')]</field>
   </record>
   <menuitem id="menu_financial_report" name="Estimated Financial Impact" parent="menu_analytics" action="action_financial_report" />
+  <record id="view_opportunity_list" model="ir.ui.view">
+    <field name="name">gt.slotting.recommendation.view_opportunity_list</field>
+    <field name="model">gt.slotting.recommendation</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0" default_order="net_benefit desc,id">
+        <field name="name" />
+        <field name="plan_id" />
+        <field name="company_id" />
+        <field name="warehouse_id" />
+        <field name="product_id" />
+        <field name="abc" />
+        <field name="source_id" />
+        <field name="destination_id" />
+        <field name="quantity" />
+        <field name="uom_id" />
+        <field name="picks_per_day" />
+        <field name="seconds_saved" />
+        <field name="daily_minutes" />
+        <field name="projected_hours_snapshot" />
+        <field name="labor_value" />
+        <field name="relocation_cost" />
+        <field name="net_benefit" />
+        <field name="payback" />
+        <field name="state" />
+        <field name="workflow_state" />
+        <field name="create_date" />
+        <field name="validation_at" />
+        <field name="currency_id" />
+      </list>
+    </field>
+  </record>
+  <record id="action_opportunity_report" model="ir.actions.act_window">
+    <field name="name">Recommendation Opportunities</field>
+    <field name="res_model">gt.slotting.recommendation</field>
+    <field name="view_mode">list,form</field>
+    <field name="domain">[('plan_id.is_latest', '=', True), ('workflow_state', '!=', 'superseded')]</field>
+  </record>
+  <record id="action_financial_report" model="ir.actions.act_window">
+    <field name="view_id" ref="view_opportunity_list" />
+  </record>
+  <record id="action_opportunity_report" model="ir.actions.act_window">
+    <field name="view_id" ref="view_opportunity_list" />
+  </record>
+  <menuitem id="menu_opportunity_report" name="Recommendation Opportunities" parent="menu_analytics" action="action_opportunity_report" />
+  <record id="view_recommendation_transfer_access" model="ir.ui.view">
+    <field name="name">recommendation.transfer.access</field>
+    <field name="model">gt.slotting.recommendation</field>
+    <field name="arch" type="xml">
+      <xpath expr="//button[@name='action_open_transfer']" position="attributes">
+        <attribute name="groups">stock.group_stock_user</attribute>
+      </xpath>
+    </field>
+    <field name="inherit_id" ref="view_recommendation_approval" />
+  </record>
   <record id="view_comparison_list" model="ir.ui.view">
     <field name="name">gt.slotting.comparison.view_comparison_list</field>
     <field name="model">gt.slotting.comparison</field>
