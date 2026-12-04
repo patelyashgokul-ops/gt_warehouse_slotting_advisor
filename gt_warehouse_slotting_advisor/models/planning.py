@@ -551,6 +551,8 @@ class Recommendation(models.Model):
         selected = next((c for c in historical['candidates'] if c['destination_id']==self.destination_id.id), {})
         for key, old, current in [
             ('policy',self.plan_id.snapshot['policy'],current_policy),
+            ('currency',self.plan_id.snapshot['currency'],dict(id=run.company_id.currency_id.id,
+                name=run.company_id.currency_id.name,rounding=run.company_id.currency_id.rounding)),
             ('product',historical['product'],service._product_snapshot(profiles.get(self.product_id.id))),
             ('source_profile',historical['source_profile'],service._location_snapshot(by_location[self.source_id.id])),
             ('destination_profile',selected.get('destination_profile'),service._location_snapshot(by_location[self.destination_id.id]))]:

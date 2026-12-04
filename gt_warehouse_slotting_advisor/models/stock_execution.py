@@ -124,6 +124,15 @@ class ProductFence(models.Model):
         return super().write(vals)
 
 
+class ProductVariantFence(models.Model):
+    _inherit = 'product.product'
+
+    def write(self, vals):
+        if {'tracking','is_storable','uom_id','weight','volume','categ_id','active'} & vals.keys():
+            self.env['gt.slotting.stock.fence']._configuration()
+        return super().write(vals)
+
+
 class StorageFence(models.Model):
     _inherit = 'stock.storage.category'
 
