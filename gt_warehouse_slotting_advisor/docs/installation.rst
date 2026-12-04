@@ -38,6 +38,12 @@ snapshots to make them resemble new analyses. Create new analyses when assumptio
 or physical information changes. Version 20.0.6.0.0 follows development build
 20.0.5.0.0 so Odoo can distinguish the final release checkpoint.
 
+An upgrade is blocked if an earlier build contains duplicate active policies or
+physical profiles for the same company/resource. On the previous build, have an
+authorized Manager review the measurements and archive the duplicate configuration
+through its normal form. Retain the correct active profile and historical reports,
+back up again, then retry. Do not delete stock transactions or alter snapshots.
+
 Uninstalling
 ------------
 Export any advisor history you need to retain and back up the database and

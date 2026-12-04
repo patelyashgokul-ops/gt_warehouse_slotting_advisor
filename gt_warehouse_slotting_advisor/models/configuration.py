@@ -2,6 +2,7 @@ import math
 from psycopg2.errors import UniqueViolation
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
+from odoo.tools import SQL
 
 
 class CompanyConfigurationFence(models.Model):
@@ -23,6 +24,23 @@ class Configuration(models.AbstractModel):
     company_id = fields.Many2one('res.company', required=True, default=lambda s: s.env.company, index=True)
     active = fields.Boolean(default=True)
     notes = fields.Text()
+
+    def _auto_init(self):
+        result = super()._auto_init()
+        resource = {'gt.slotting.policy': 'warehouse_id',
+                    'gt.slotting.location.profile': 'location_id',
+                    'gt.slotting.product.profile': 'product_id'}.get(self._name)
+        if resource:
+            # Odoo may log/defer an index-creation failure during upgrade. Existing
+            # ambiguous measurements must instead block this registry transaction.
+            self.env.cr.execute(SQL('''SELECT 1 FROM %s WHERE active
+                GROUP BY company_id, %s HAVING count(*) > 1 LIMIT 1''',
+                SQL.identifier(self._table), SQL.identifier(resource)))
+            if self.env.cr.fetchone():
+                raise ValidationError(_('Existing duplicate active advisor configuration prevents upgrade. '
+                    'Use the previous build to review and archive duplicate policies or profiles, then retry. '
+                    'Preserve historical analyses and stock transactions.'))
+        return result
 
     def _authorize(self):
         if not self.env.su and not self.env.user.has_group('gt_warehouse_slotting_advisor.group_manager'):
