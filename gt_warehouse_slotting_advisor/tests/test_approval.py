@@ -509,6 +509,8 @@ class TestApproval(SlottingFixture):
                 self.env.ref('base.group_user').id,self.env.ref('stock.group_stock_user').id,
                 self.env.ref('gt_warehouse_slotting_advisor.group_manager').id])]))
         self.rejects(lambda:rec.with_user(user).action_approve())
+        self.rejects(lambda:self.env['gt.slotting.decision'].with_user(user).create(dict(
+            recommendation_id=rec.id,decision='approve')))
         self.rejects(lambda:rec.audit_ids.with_user(user).read())
         for model in ('gt.slotting.audit','gt.slotting.commitment','gt.slotting.recommendation'):
             scoped=self.env[model].with_user(user)

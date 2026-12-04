@@ -394,13 +394,28 @@ class DecisionWizard(models.TransientModel):
     decision = fields.Selection([(v, v.title()) for v in ('approve', 'reject', 'defer', 'cancel')], required=True)
     reason = fields.Text(string='Reason / manager comment')
     review_date = fields.Date()
-    quantity = fields.Float(related='recommendation_id.quantity', readonly=True)
-    source_id = fields.Many2one(related='recommendation_id.source_id', readonly=True)
-    destination_id = fields.Many2one(related='recommendation_id.destination_id', readonly=True)
-    currency_id = fields.Many2one(related='recommendation_id.currency_id', readonly=True)
-    net_benefit = fields.Monetary(related='recommendation_id.net_benefit', readonly=True)
-    latest_validation = fields.Json(related='recommendation_id.validation_evidence', readonly=True)
-    uom_id = fields.Many2one(related='recommendation_id.uom_id', readonly=True)
+    quantity = fields.Float(related='recommendation_id.quantity', readonly=True, compute_sudo=False)
+    source_id = fields.Many2one(related='recommendation_id.source_id', readonly=True, compute_sudo=False)
+    destination_id = fields.Many2one(related='recommendation_id.destination_id', readonly=True, compute_sudo=False)
+    currency_id = fields.Many2one(related='recommendation_id.currency_id', readonly=True, compute_sudo=False)
+    net_benefit = fields.Monetary(related='recommendation_id.net_benefit', readonly=True, compute_sudo=False)
+    latest_validation = fields.Json(related='recommendation_id.validation_evidence', readonly=True, compute_sudo=False)
+    uom_id = fields.Many2one(related='recommendation_id.uom_id', readonly=True, compute_sudo=False)
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        with self.env.cr.savepoint():
+            records = super().create(vals_list)
+            for wizard in records:
+                wizard.recommendation_id._decision_authorize()
+            return records
+
+    def write(self, values):
+        with self.env.cr.savepoint():
+            result = super().write(values)
+            for wizard in self:
+                wizard.recommendation_id._decision_authorize()
+            return result
 
     def action_apply(self):
         self.ensure_one()
