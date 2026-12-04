@@ -36,7 +36,8 @@ def independent_process(method):
         script=Path(__file__).with_name('run_concurrency.py')
         result=subprocess.run([sys.executable,str(script),config['config'],self.database,method.__name__],
             capture_output=True,text=True,timeout=110)
-        evidence=Path('.test/warehouse_slotting_advisor/phase_04')/(method.__name__+'.log')
+        phase = 'phase_05' if self.database.startswith('gt_slotting_p5_') else 'phase_04'
+        evidence=Path('.test/warehouse_slotting_advisor')/phase/(method.__name__+'.log')
         evidence.parent.mkdir(parents=True,exist_ok=True)
         evidence.write_text(result.stdout+'\n'+result.stderr,encoding='utf-8')
         self.assertEqual(result.returncode,0,result.stdout[-3000:]+result.stderr[-6000:])

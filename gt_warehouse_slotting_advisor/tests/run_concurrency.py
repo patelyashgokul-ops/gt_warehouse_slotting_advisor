@@ -6,7 +6,7 @@ import unittest
 
 if __name__ == '__main__':
     configuration,database,method=sys.argv[1:]
-    if not database.startswith('gt_slotting_p4_'):
+    if not database.startswith(('gt_slotting_p4_','gt_slotting_p5_')):
         raise RuntimeError('Only disposable gt_slotting_p4_* databases are allowed.')
     core=Path(__file__).resolve().parents[3]/'odoo-20.0'
     sys.path.insert(0,str(core))

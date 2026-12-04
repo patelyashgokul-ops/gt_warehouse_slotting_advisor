@@ -121,9 +121,20 @@ class SchedulePolicy(models.Model):
         # Private native-cron entry; policy discovery/bookkeeping only uses the cron
         # identity. Actual analysis always runs as the explicitly authorized user.
         now = fields.Datetime.now()
-        policies = self.search([('scheduled_analysis','=',True)],order='id',limit=50)
+        policies = self.search([('scheduled_analysis','=',True)],order='id')
+        processed = 0
         for policy in policies:
+            due = occurrence_at(now,policy.schedule_timezone,policy.schedule_frequency,policy.schedule_hour,int(policy.schedule_weekday),policy.schedule_monthday)
+            if (not policy.schedule_started_at or due < policy.schedule_started_at
+                    or self.env['gt.slotting.schedule.execution'].search_count([('policy_id','=',policy.id),('occurrence','=',due),('state','=','completed')])):
+                continue
             policy._scheduled_occurrence(now)
+            processed += 1
+            if self.env.context.get('ir_cron_progress_id'):
+                if not self.env['ir.cron']._commit_progress(1,remaining=max(0,len(policies)-processed)):
+                    break
+            if processed >= 50:
+                break
 
     def _scheduled_occurrence(self, now):
         self.ensure_one()

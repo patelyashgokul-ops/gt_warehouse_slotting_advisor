@@ -1,0 +1,20 @@
+<odoo>
+  <record id="action_warehouse_summary" model="ir.actions.report">
+    <field name="name">Estimated Warehouse Improvement Summary</field>
+    <field name="model">gt.slotting.run</field>
+    <field name="report_type">qweb-html</field>
+    <field name="report_name">gt_warehouse_slotting_advisor.warehouse_summary</field>
+    <field name="binding_model_id" ref="model_gt_slotting_run"/>
+    <field name="group_ids" eval="[(4, ref('group_viewer'))]"/>
+  </record>
+  <template id="warehouse_summary">
+    <t t-call="web.html_container"><t t-foreach="metrics" t-as="metric"><div class="page p-4">
+      <h1>Estimated Warehouse Improvement Summary</h1>
+      <p>Historical analysis and stock snapshots. Current recommendation workflow states. Estimated access effort and labor value are model assumptions, not measured employee performance or guaranteed savings.</p>
+      <p>Analysis finished: <span t-esc="metric['analysis_at']"/> UTC. Physical stock snapshot: <span t-esc="metric['snapshot_at']"/> UTC.</p>
+      <table class="table table-sm"><thead><tr><th>Indicator</th><th>Value</th><th>Definition</th></tr></thead><tbody><t t-foreach="metric['kpis']" t-as="kpi"><tr><td t-esc="kpi['label']"/><td t-esc="kpi['value']"/><td t-esc="kpi['definition']"/></tr></t></tbody></table>
+      <t t-if="metric['financial']"><h2>Estimated benefits · <span t-esc="metric['financial']['currency']"/></h2><p>Projection: <span t-esc="metric['projection_days']"/> working days.</p><table class="table"><thead><tr><th>Stage</th><th>Estimated labor value</th><th>Relocation cost</th><th>Net projected benefit</th></tr></thead><tbody><t t-foreach="metric['financial']['stages'].items()" t-as="stage"><tr><td t-esc="stage[0]"/><td t-esc="stage[1]['labor_value']"/><td t-esc="stage[1]['relocation_cost']"/><td t-esc="stage[1]['net_benefit']"/></tr></t></tbody></table></t>
+      <h2>Data quality</h2><p>Review source records and physical profiles, then generate a new analysis. Acknowledgement does not bypass safety checks.</p><ul><t t-foreach="metric['issues']" t-as="issue"><li><span t-esc="issue['code']"/>: <span t-esc="issue['count']"/></li></t></ul>
+    </div></t></t>
+  </template>
+</odoo>

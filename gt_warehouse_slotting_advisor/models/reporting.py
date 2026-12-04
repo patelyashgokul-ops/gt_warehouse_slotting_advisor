@@ -99,13 +99,13 @@ class RackReport(models.Model):
 class ExecutionReport(models.Model):
     _inherit = 'gt.slotting.recommendation'
 
-    transfer_state = fields.Selection(related='picking_id.state', compute_sudo=False)
-    transfer_created_at = fields.Datetime(related='picking_id.create_date', compute_sudo=False, string='Transfer created at')
-    transfer_completed_at = fields.Datetime(related='picking_id.date_done', compute_sudo=False)
-    approval_to_transfer_hours = fields.Float(compute='_compute_durations', aggregator=False)
-    transfer_to_completion_hours = fields.Float(compute='_compute_durations', aggregator=False)
-    approval_to_completion_hours = fields.Float(compute='_compute_durations', aggregator=False)
-    duration_note = fields.Char(compute='_compute_durations')
+    transfer_state = fields.Selection(related='picking_id.state', compute_sudo=False, groups='stock.group_stock_user')
+    transfer_created_at = fields.Datetime(related='picking_id.create_date', compute_sudo=False, string='Transfer created at', groups='stock.group_stock_user')
+    transfer_completed_at = fields.Datetime(related='picking_id.date_done', compute_sudo=False, groups='stock.group_stock_user')
+    approval_to_transfer_hours = fields.Float(compute='_compute_durations', aggregator=False, groups='stock.group_stock_user')
+    transfer_to_completion_hours = fields.Float(compute='_compute_durations', aggregator=False, groups='stock.group_stock_user')
+    approval_to_completion_hours = fields.Float(compute='_compute_durations', aggregator=False, groups='stock.group_stock_user')
+    duration_note = fields.Char(compute='_compute_durations', groups='stock.group_stock_user')
 
     @api.depends('approved_at', 'picking_id.create_date', 'picking_id.date_done')
     def _compute_durations(self):
@@ -229,8 +229,6 @@ class Dashboard(models.AbstractModel):
             d = rec_domain+[('workflow_state','=',key)]
             if key == 'pending':
                 d.append(('state','=','recommended'))
-            if key == 'completed':
-                d.extend([('picking_id.state','=','done'),('commitment_id.state','=','fulfilled')])
             card(key, labels[key],recs.search_count(d),recs._name,d,_('Current workflow stage in the selected revision; completion requires verified full standard transfer execution.'))
         card('blocked_calculation',_('Physically or financially blocked proposals'),recs.search_count(rec_domain+[('state','=','blocked')]),recs._name,rec_domain+[('state','=','blocked')],_('Selected revision recommendations with blocked calculation eligibility.'))
         for model, rel in (('gt.slotting.occupancy.line','occupancy_ids'),('gt.slotting.rack.line','rack_ids')):
@@ -257,8 +255,6 @@ class Dashboard(models.AbstractModel):
                 completed=[('workflow_state','=','completed')])
             for stage, extra in stages.items():
                 stage_domain = rec_domain+[('state','=','recommended')]+extra
-                if stage == 'completed':
-                    stage_domain.extend([('picking_id.state','=','done'),('commitment_id.state','=','fulfilled')])
                 totals = recs._read_group(stage_domain,[],['labor_value:sum','relocation_cost:sum','net_benefit:sum','projected_hours_snapshot:sum','daily_value_snapshot:sum'])
                 labor,cost,net,hours,daily = totals[0] if totals else (0,0,0,0,0)
                 known = not recs.search_count(stage_domain+[('snapshot_metrics_known','=',False)])
@@ -328,3 +324,19 @@ class RunActivities(models.Model):
             self.sudo().with_context({}).activity_schedule('mail.mail_activity_data_todo',user_id=manager.id,
                 summary=_('Warehouse analysis complete; review results and capacity exceptions'))
         return result
+
+
+class WarehouseSummaryReport(models.AbstractModel):
+    _name = 'report.gt_warehouse_slotting_advisor.warehouse_summary'
+    _description = 'Authorized printable warehouse improvement summary'
+
+    @api.model
+    def _get_report_values(self, docids, data=None):
+        if not isinstance(docids,list) or not docids or len(docids)>20 or any(type(i) is not int or i<=0 for i in docids):
+            raise ValidationError(_('Select between one and twenty authorized analyses.'))
+        dashboard=self.env['gt.slotting.dashboard']
+        dashboard._authorize()
+        runs=self.env['gt.slotting.run'].browse(docids)
+        runs.check_access('read')
+        metrics=[dashboard.get_dashboard(dict(company_id=r.company_id.id,warehouse_id=r.warehouse_id.id,run_id=r.id)) for r in runs]
+        return dict(doc_ids=docids,doc_model='gt.slotting.run',docs=runs,metrics=metrics)

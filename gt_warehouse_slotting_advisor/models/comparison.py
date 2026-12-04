@@ -79,7 +79,7 @@ class Comparison(models.Model):
             rec.picking_id.move_ids.check_access('read')
             rec.picking_id.move_line_ids.check_access('read')
             rec.picking_id._slotting_integrity(done=True)
-            if not rec.executed_at or not rec.picking_id.date_done or not b_end <= rec.picking_id.date_done < f_start:
+            if not rec.executed_at or rec.executed_at != rec.picking_id.date_done or not b_end <= rec.picking_id.date_done < f_start:
                 raise ValidationError(_('All included transfers must complete after baseline and before follow-up begins.'))
             if rec.source_id.id not in baseline.source_scope or rec.destination_id.id not in followup.source_scope:
                 raise ValidationError(_('Relocation locations must belong to the common analyzed source scope.'))

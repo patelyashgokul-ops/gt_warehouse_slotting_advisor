@@ -4,7 +4,7 @@ from odoo import fields
 
 
 def build_case(env, case):
-    if not env.cr.dbname.startswith('gt_slotting_p4_'):
+    if not env.cr.dbname.startswith(('gt_slotting_p4_', 'gt_slotting_p5_')):
         raise RuntimeError('Committed concurrency fixtures require a disposable gt_slotting_p4_* database.')
     token = uuid.uuid4().hex[:10]
     company = env['res.company'].create({'name':'P4 concurrency '+token})
@@ -84,7 +84,7 @@ def build_case(env, case):
         operation=transfer(products[0],25,sources[0],customer,warehouse.out_type_id,done=False)
         operation.action_confirm()
         operation.do_unreserve()
-    return dict(company=company.id,warehouse=warehouse.id,users=users.ids,recs=recs,
+    return dict(company=company.id,warehouse=warehouse.id,policy=policy.id,users=users.ids,recs=recs,
         operation=operation.id if operation else None,picking=rec.picking_id.id,
         receipt_product=products[1].id,supplier=supplier.id,destination=destinations[0].id,
         receipt_type=warehouse.in_type_id.id)
