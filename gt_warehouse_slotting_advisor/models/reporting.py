@@ -125,6 +125,21 @@ class ExecutionReport(models.Model):
                 r[key] = (b-a).total_seconds()/3600 if a and b else 0
             r.duration_note = _('Actual recorded timestamps') if all(dates) else _('Missing timestamps: affected durations are unavailable')
 
+    def _workflow_write(self, values):
+        result = super()._workflow_write(values)
+        if 'workflow_state' in values:
+            summaries = ['Slotting recommendation awaits approval','Approved slotting relocation awaits draft transfer',
+                'Slotting relocation requires review','Review deferred slotting recommendation','Slotting relocation cancelled']
+            keep = dict(approved='Approved slotting relocation awaits draft transfer',stale='Slotting relocation requires review',
+                blocked='Slotting relocation requires review',deferred='Review deferred slotting recommendation')
+            for r in self:
+                self.env['mail.activity'].sudo().search([('res_model','=',r._name),('res_id','=',r.id),
+                    ('summary','in',summaries),('summary','!=',keep.get(r.workflow_state,''))]).unlink()
+                if not r.plan_id.recommendation_ids.filtered(lambda c:c.state=='recommended' and c.workflow_state=='pending'):
+                    self.env['mail.activity'].sudo().search([('res_model','=','gt.slotting.plan'),('res_id','=',r.plan_id.id),
+                        ('summary','=','Slotting recommendation awaits approval')]).unlink()
+        return result
+
 
 class Dashboard(models.AbstractModel):
     _name = 'gt.slotting.dashboard'
@@ -306,6 +321,13 @@ class RecommendationCategory(models.Model):
 class PlanActivities(models.Model):
     _name = 'gt.slotting.plan'
     _inherit = ['gt.slotting.plan','mail.thread','mail.activity.mixin']
+    labor_value = fields.Monetary(currency_field='currency_id',aggregator=False)
+    relocation_cost = fields.Monetary(currency_field='currency_id',aggregator=False)
+    net_benefit = fields.Monetary(currency_field='currency_id',aggregator=False)
+
+
+class CandidateReport(models.Model):
+    _inherit = 'gt.slotting.candidate'
     labor_value = fields.Monetary(currency_field='currency_id',aggregator=False)
     relocation_cost = fields.Monetary(currency_field='currency_id',aggregator=False)
     net_benefit = fields.Monetary(currency_field='currency_id',aggregator=False)

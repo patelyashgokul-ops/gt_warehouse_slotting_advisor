@@ -38,7 +38,7 @@ export class SlottingDashboard extends Component {
     format(value) { return value === null || value === undefined ? "—" : new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value); }
     get cards() {
         const sections = {
-            overview: ["products", "events", "daily_events", "pending", "approved", "completed", "stale", "blocked_calculation"],
+            overview: ["products", "events", "daily_events", "configured_bins", "configured_racks", "fast_movers", "pending", "approved", "completed", "stale", "blocked_calculation"],
             execution: ["pending", "approved", "transfer_created", "in_progress", "completed", "stale", "deferred", "blocked", "commitments"],
         };
         return (this.state.data?.kpis || []).filter(k => this.state.section === "capacity" ? k.key.startsWith("gt.slotting.") : sections[this.state.section].includes(k.key));

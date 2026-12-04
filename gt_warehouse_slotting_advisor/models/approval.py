@@ -197,6 +197,8 @@ class RecommendationApproval(models.Model):
             # Generic operational text only; never put financial assumptions in notifications.
             target.sudo().with_context({}).activity_schedule('mail.mail_activity_data_todo', user_id=manager.id,
                 summary=summary, date_deadline=deadline or fields.Date.today())
+        elif deadline and existing.date_deadline != fields.Date.to_date(deadline):
+            existing.write({'date_deadline':deadline})
 
     def _live_evidence(self, picking=None):
         evidence = self._revalidate_live(picking=picking)
