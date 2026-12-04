@@ -1,7 +1,0 @@
-id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
-access_policy_viewer,policy viewer,model_gt_slotting_policy,group_viewer,1,0,0,0
-access_policy_manager,policy manager,model_gt_slotting_policy,group_manager,1,1,1,1
-access_location_profile_viewer,location_profile viewer,model_gt_slotting_location_profile,group_viewer,1,0,0,0
-access_location_profile_manager,location_profile manager,model_gt_slotting_location_profile,group_manager,1,1,1,1
-access_product_profile_viewer,product_profile viewer,model_gt_slotting_product_profile,group_viewer,1,0,0,0
-access_product_profile_manager,product_profile manager,model_gt_slotting_product_profile,group_manager,1,1,1,1

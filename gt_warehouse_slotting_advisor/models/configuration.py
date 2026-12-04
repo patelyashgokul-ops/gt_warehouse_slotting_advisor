@@ -1,3 +1,4 @@
+import math
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
@@ -18,12 +19,16 @@ class Configuration(models.AbstractModel):
     @api.model_create_multi
     def create(self, vals_list):
         self._authorize()
+        if any(set(v) & {'create_uid','create_date','write_uid','write_date'} for v in vals_list):
+            raise AccessError(_('Audit metadata is maintained by Odoo.'))
         records = super().create(vals_list)
         records._validate_configuration()
         return records
 
     def write(self, vals):
         self._authorize()
+        if set(vals) & {'create_uid','create_date','write_uid','write_date'}:
+            raise AccessError(_('Audit metadata is maintained by Odoo.'))
         result = super().write(vals)
         self._validate_configuration()
         return result
@@ -34,6 +39,9 @@ class Configuration(models.AbstractModel):
 
     def _validate_configuration(self):
         for r in self:
+            for name, field in r._fields.items():
+                if field.type in ('float', 'monetary') and not field.compute and not math.isfinite(r[name]):
+                    raise ValidationError(_('Measurements and assumptions must be finite numbers.'))
             if not self.env.su and r.company_id not in self.env.companies:
                 raise AccessError(_('Company is outside your allowed companies.'))
             if 'warehouse_id' in r._fields and not self.env.su and r.warehouse_id not in self.env.user.slotting_warehouse_ids:
@@ -69,13 +77,19 @@ class Policy(models.Model):
     minimum_benefit = fields.Monetary(default=1, currency_field='currency_id')
     maximum_payback_days = fields.Float(default=90)
     hourly_labor_cost = fields.Monetary(currency_field='currency_id')
+    default_access_seconds = fields.Float(default=30, help='Estimated access assumption for later analyses; seconds per physical pick.')
     relocation_minutes = fields.Float(default=10)
     additional_expense = fields.Monetary(currency_field='currency_id')
     currency_id = fields.Many2one(related='company_id.currency_id', readonly=True)
     manager_id = fields.Many2one('res.users', required=True, default=lambda s: s.env.user, check_company=True)
+    readiness = fields.Selection([('incomplete','Incomplete'),('ready','Ready')], compute='_compute_readiness')
+    @api.depends('hourly_labor_cost')
+    def _compute_readiness(self):
+        for r in self:
+            r.readiness = 'ready' if r.hourly_labor_cost > 0 else 'incomplete'
     scheduled_analysis = fields.Boolean(default=False, help='Scheduling is not available in Phase 1.')
 
-    @api.constrains('company_id','warehouse_id','active','picking_type_ids','lookback_days','analysis_working_days','projection_working_days','abc_a','abc_b','candidate_count','minimum_benefit','maximum_payback_days','hourly_labor_cost','relocation_minutes','additional_expense','scheduled_analysis','manager_id')
+    @api.constrains('company_id','warehouse_id','active','picking_type_ids','lookback_days','analysis_working_days','projection_working_days','abc_a','abc_b','candidate_count','minimum_benefit','maximum_payback_days','hourly_labor_cost','relocation_minutes','additional_expense','scheduled_analysis','manager_id','default_access_seconds')
     def _validate_configuration(self):
         super()._validate_configuration()
         self._unique_active('warehouse_id')
@@ -84,7 +98,7 @@ class Policy(models.Model):
                 raise ValidationError(_('ABC thresholds must satisfy 0 < A < B < 100.'))
             if min(r.lookback_days,r.analysis_working_days,r.projection_working_days) <= 0 or r.analysis_working_days > r.lookback_days:
                 raise ValidationError(_('Working days must be positive and analysis working days cannot exceed lookback days.'))
-            if not 1 <= r.candidate_count <= 3 or r.minimum_benefit <= 0 or r.maximum_payback_days <= 0 or min(r.hourly_labor_cost,r.relocation_minutes,r.additional_expense) < 0:
+            if r.default_access_seconds <= 0 or not 1 <= r.candidate_count <= 3 or r.minimum_benefit <= 0 or r.maximum_payback_days <= 0 or min(r.hourly_labor_cost,r.relocation_minutes,r.additional_expense) < 0:
                 raise ValidationError(_('Invalid financial assumptions or candidate count.'))
             if not r.picking_type_ids or any(t.warehouse_id != r.warehouse_id or t.company_id != r.company_id for t in r.picking_type_ids):
                 raise ValidationError(_('Select physical operation types belonging to this warehouse.'))
@@ -110,7 +124,7 @@ class LocationProfile(models.Model):
     length = fields.Float(string='Usable length (m)')
     width = fields.Float(string='Usable width (m)')
     height = fields.Float(string='Usable height (m)')
-    volume = fields.Float(string='Usable volume (m�)')
+    volume = fields.Float(string='Usable volume (mÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³)')
     max_weight = fields.Float(string='Supported gross load (kg)')
     category_ids = fields.Many2many('product.category', string='Allowed product categories')
     mixing_policy = fields.Selection([('single','Single SKU'),('mixed','Mixed SKUs')], default='single', required=True)
@@ -144,7 +158,7 @@ class LocationProfile(models.Model):
                     if loc.parent_path.startswith(other.location_id.parent_path) or other.location_id.parent_path.startswith(loc.parent_path):
                         raise ValidationError(_('Configured racks cannot overlap.'))
             members = self.search([('rack_id','=',r.id),('active','=',True)])
-            if members and (not r.active or r.profile_type != 'rack'):
+            if members and (not r.active or r.profile_type != 'rack' or any(m.company_id != r.company_id or m.warehouse_id != r.warehouse_id or m.location_id == loc or not m.location_id.parent_path.startswith(loc.parent_path) for m in members)):
                 raise ValidationError(_('Remove active rack memberships before changing this rack.'))
 
 
@@ -160,18 +174,32 @@ class ProductProfile(models.Model):
     width = fields.Float(string='Unit width (m)')
     height = fields.Float(string='Unit height (m)')
     weight = fields.Float(string='Unit weight override (kg)', help='Explicit company-specific measurement per inventory unit.')
-    volume = fields.Float(string='Unit volume override (m�)')
+    volume = fields.Float(string='Unit volume override (mÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³)')
+    physical_source = fields.Selection([('override','Company override'),('standard','Standard product')], default='override', required=True)
+    effective_weight = fields.Float(compute='_compute_effective', string='Effective unit weight (kg)')
+    effective_volume = fields.Float(compute='_compute_effective', string='Effective unit volume (m?)')
+
+    @api.depends('physical_source','weight','volume','product_id.weight','product_id.volume')
+    def _compute_effective(self):
+        for r in self:
+            if r.physical_source == 'standard':
+                template = r.product_id.product_tmpl_id
+                r.effective_weight = template._get_weight_uom_id_from_ir_config_parameter()._compute_quantity(r.product_id.weight, self.env.ref('uom.product_uom_kgm'), round=False)
+                r.effective_volume = template._get_volume_uom_id_from_ir_config_parameter()._compute_quantity(r.product_id.volume, self.env.ref('uom.product_uom_cubic_meter'), round=False)
+            else:
+                r.effective_weight, r.effective_volume = r.weight, r.volume
+
     measurement_source = fields.Char()
     storage_requirement = fields.Selection([('ordinary','Ordinary'),('special','Special / unsupported'),('unknown','Unknown')], default='unknown', required=True)
     reviewed_date = fields.Date()
     readiness = fields.Selection([('incomplete','Incomplete'),('ready','Ready')], compute='_compute_readiness')
 
-    @api.depends('length','width','height','weight','volume','measurement_source','storage_requirement','reviewed_date')
+    @api.depends('length','width','height','effective_weight','effective_volume','measurement_source','storage_requirement','reviewed_date')
     def _compute_readiness(self):
         for r in self:
-            r.readiness = 'ready' if min(r.length,r.width,r.height,r.weight,r.volume)>0 and r.measurement_source and r.reviewed_date and r.storage_requirement == 'ordinary' else 'incomplete'
+            r.readiness = 'ready' if min(r.length,r.width,r.height,r.effective_weight,r.effective_volume)>0 and r.measurement_source and r.reviewed_date and r.storage_requirement == 'ordinary' else 'incomplete'
 
-    @api.constrains('company_id','product_id','active','length','width','height','weight','volume','storage_eligible','measurement_source','reviewed_date','storage_requirement')
+    @api.constrains('company_id','product_id','active','length','width','height','weight','volume','storage_eligible','measurement_source','reviewed_date','storage_requirement','physical_source')
     def _validate_configuration(self):
         super()._validate_configuration()
         self._unique_active('product_id')

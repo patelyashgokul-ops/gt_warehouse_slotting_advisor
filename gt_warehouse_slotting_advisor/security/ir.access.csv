@@ -1,0 +1,7 @@
+id,name,model_id:id,group_id:id,operation,domain
+access_policy_viewer,policy viewer,model_gt_slotting_policy,group_viewer,r,
+access_policy_manager,policy manager,model_gt_slotting_policy,group_manager,crud,
+access_location_profile_viewer,location_profile viewer,model_gt_slotting_location_profile,group_viewer,r,
+access_location_profile_manager,location_profile manager,model_gt_slotting_location_profile,group_manager,crud,
+access_product_profile_viewer,product_profile viewer,model_gt_slotting_product_profile,group_viewer,r,
+access_product_profile_manager,product_profile manager,model_gt_slotting_product_profile,group_manager,crud,
