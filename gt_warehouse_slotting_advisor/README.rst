@@ -141,3 +141,37 @@ No automatic transfer execution, scheduled analysis, final dashboard or accounti
 savings entries are introduced. Estimated labor value remains an estimate after a
 relocation completes. Phase 4 evidence and the Phase 5 interface contract are under
 .test/warehouse_slotting_advisor/phase_04/. Publication: NOT READY TO PUBLISH.
+
+Phase 5 management and automation layer
+--------------------------------------
+Version 20.0.5.0.0 extends those earlier checkpoints with a native OWL dashboard,
+authorized server-side aggregates, historical physical/projected capacity reports,
+execution and financial review lists, event graph/pivot views, native export,
+printable HTML summary and immutable fixed-cohort before/after comparisons.
+
+Dashboard Refresh only reads records. Select one company and a completed analysis /
+planning revision; do not combine overlapping historical windows, currencies or
+projection periods. Observed physical pick counts, configured estimated access
+effort and projected labor value are separate metrics. Historical missing data is
+unavailable rather than zero. Current commitments are labeled separately from
+analysis-time capacity. No guaranteed or measured employee savings are claimed.
+
+Optional daily/weekly/monthly analysis reuses the existing analysis/planning
+services under an explicitly authorized non-superuser execution identity. Both
+policy and native cron are disabled by default. An administrator must explicitly
+enable the cron as well as the policy. No scheduled operation approves a proposal,
+acquires an approved commitment, creates a transfer, reserves or moves stock.
+Stable occurrence identities, database uniqueness, the warehouse transaction fence
+and bounded missed-run handling protect retries. Native cron progress owns commits;
+diagnostic durability follows its real transaction boundaries.
+
+Optional generic internal activities summarize new analyses/plans and operational
+review. Recipient authorization and activity identity are checked; completing a
+task does not resolve a stock restriction. Ordinary unlinked transfers preserve
+native recomputation/backorder behavior while sharing the stock mutation fence.
+
+Customer workflow and limitations: docs/customer_guide.rst.
+Phase 5 implementation, tests, real UI screenshots, source/API evidence, measured
+performance and the Phase 6 handoff: .test/warehouse_slotting_advisor/phase_05/.
+Final publication remains NOT READY TO PUBLISH; Apps Store design, release ZIP,
+license review and final customer acceptance belong to Phase 6.
