@@ -419,6 +419,7 @@ class TestApproval(SlottingFixture):
         operator=self.users['operator']
         self.assertTrue(picking.with_user(operator).slotting_relocation)
         self.rejects(lambda:picking.with_user(operator).read(['slotting_recommendation_id']))
+        self.rejects(lambda:picking.with_user(operator).export_data(['slotting_recommendation_id/net_benefit']))
         self.users['viewer'].write({'slotting_warehouse_ids':[Command.clear()]})
         for model in ('gt.slotting.audit','gt.slotting.commitment','gt.slotting.recommendation'):
             recordset=self.env[model].with_user(self.users['viewer'])
@@ -519,3 +520,20 @@ class TestApproval(SlottingFixture):
         blocked=rec.env['gt.slotting.plan'].browse(action['res_id']).recommendation_ids
         self.assertEqual(blocked.state,'blocked')
         self.rejects(blocked.action_approve)
+
+    def test_P4_T103_real_inconsistent_completed_evidence(self):
+        rec,picking=self.transfer()
+        picking.action_confirm()
+        picking.action_assign()
+        picking.move_ids.picked=True
+        picking.button_validate()
+        self.assertEqual(rec.workflow_state,'completed')
+        before=(self.qty(self.bin),self.qty(self.destination))
+        # Deliberate test-only corruption simulates external/admin damage. No
+        # quant changes, and public application writes remain prohibited.
+        self.cr.execute('UPDATE stock_move SET product_uom_qty=198 WHERE id=%s',[picking.move_ids.id])
+        self.env.invalidate_all()
+        rec.action_reconcile()
+        self.assertEqual(rec.workflow_state,'blocked')
+        self.assertEqual(rec.validation_evidence['reasons'],['INCONSISTENT_STOCK_EVIDENCE'])
+        self.assertEqual(before,(self.qty(self.bin),self.qty(self.destination)))
