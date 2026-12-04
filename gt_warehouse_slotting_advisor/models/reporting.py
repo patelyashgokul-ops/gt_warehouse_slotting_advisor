@@ -1,0 +1,295 @@
+"""Authorized snapshot analytics. No stock writes, calculation engine or shared cache."""
+from collections import defaultdict
+
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, ValidationError
+
+from .obligations import Ledger
+
+
+class MeasurementReports(models.AbstractModel):
+    _inherit = 'gt.slotting.measurement'
+
+    def _store(self, run, live):
+        obligations = self.env['gt.slotting.obligations']._collect(run)
+        profiles = self.env['gt.slotting.product.profile'].search([
+            ('company_id', '=', run.company_id.id), ('product_id', 'in', list({o['product_id'] for o in obligations}))])
+        locations = self.env['stock.location'].with_context(active_test=False).search([
+            ('id', 'child_of', run.warehouse_id.view_location_id.id)])
+        ledger = Ledger(live, {p.product_id.id: p for p in profiles}, {l.id: l for l in locations}, obligations)
+        for lid, row in live['bins'].items():
+            totals = ledger.snapshot(lid)['bin_totals']
+            row['measurements']['reporting'] = dict(
+                pending=totals.get('pending', dict(volume=0, weight=0)),
+                committed=totals.get('approved', dict(volume=0, weight=0)),
+                projected_volume=ledger.live['bins'][lid]['occupied_volume'],
+                projected_weight=ledger.live['bins'][lid]['occupied_weight'],
+                projected_complete=row['complete'] and not ledger.reasons(lid))
+        for rid, row in live['racks'].items():
+            projected = ledger.live['racks'][rid]['occupied_weight']
+            row['measurements']['reporting'] = dict(projected_weight=projected,
+                additional_weight=projected-row['occupied_weight'],
+                projected_complete=row['complete'] and rid not in ledger.unknown_racks)
+        return super()._store(run, live)
+
+
+class OccupancyReport(models.Model):
+    _inherit = 'gt.slotting.occupancy.line'
+
+    volume_limit = fields.Float(compute='_compute_report', aggregator=False)
+    weight_limit = fields.Float(compute='_compute_report', aggregator=False)
+    remaining_volume = fields.Float(compute='_compute_report', aggregator=False)
+    remaining_weight = fields.Float(compute='_compute_report', aggregator=False)
+    volume_utilization = fields.Float(compute='_compute_report', aggregator=False)
+    weight_utilization = fields.Float(compute='_compute_report', aggregator=False)
+    pending_volume = fields.Float(compute='_compute_report', aggregator=False)
+    committed_volume = fields.Float(compute='_compute_report', aggregator=False)
+    projected_volume = fields.Float(compute='_compute_report', aggregator=False)
+    projected_weight = fields.Float(compute='_compute_report', aggregator=False)
+    projected_utilization = fields.Float(compute='_compute_report', aggregator=False)
+    projected_complete = fields.Boolean(compute='_compute_report')
+    capacity_note = fields.Char(compute='_compute_report')
+
+    @api.depends('measurements', 'complete')
+    def _compute_report(self):
+        for r in self:
+            m = r.measurements or {}
+            p = m.get('reporting', {})
+            for key in ('volume_limit', 'weight_limit', 'remaining_volume', 'remaining_weight', 'volume_utilization', 'weight_utilization'):
+                r[key] = m.get(key) or 0
+            r.pending_volume = p.get('pending', {}).get('volume', 0)
+            r.committed_volume = p.get('committed', {}).get('volume', 0)
+            r.projected_volume = p.get('projected_volume', 0)
+            r.projected_weight = p.get('projected_weight', 0)
+            r.projected_complete = bool(p.get('projected_complete'))
+            r.projected_utilization = 100 * r.projected_volume / r.volume_limit if r.projected_complete and r.volume_limit > 0 else 0
+            r.capacity_note = _('Known snapshot capacity') if r.projected_complete and r.volume_limit > 0 else _('Unknown / incomplete; numeric capacity values are not usable for decisions')
+
+
+class RackReport(models.Model):
+    _inherit = 'gt.slotting.rack.line'
+
+    weight_limit = fields.Float(compute='_compute_report', aggregator=False)
+    projected_weight = fields.Float(compute='_compute_report', aggregator=False)
+    additional_weight = fields.Float(compute='_compute_report', aggregator=False)
+    remaining_weight = fields.Float(compute='_compute_report', aggregator=False)
+    weight_utilization = fields.Float(compute='_compute_report', aggregator=False)
+    projected_utilization = fields.Float(compute='_compute_report', aggregator=False)
+    projected_complete = fields.Boolean(compute='_compute_report')
+    descendant_count = fields.Integer(compute='_compute_report')
+    capacity_note = fields.Char(compute='_compute_report')
+
+    @api.depends('measurements', 'complete')
+    def _compute_report(self):
+        for r in self:
+            m = r.measurements or {}
+            p = m.get('reporting', {})
+            r.weight_limit = m.get('weight_limit') or 0
+            r.projected_weight = p.get('projected_weight', 0)
+            r.additional_weight = p.get('additional_weight', 0)
+            r.projected_complete = bool(p.get('projected_complete'))
+            r.remaining_weight = r.weight_limit-r.projected_weight if r.projected_complete else 0
+            r.weight_utilization = m.get('weight_utilization') or 0
+            r.projected_utilization = 100*r.projected_weight/r.weight_limit if r.projected_complete and r.weight_limit > 0 else 0
+            r.descendant_count = len(m.get('member_location_ids', []))
+            r.capacity_note = _('Configured load estimate; not certified structural safety') if r.projected_complete else _('Unknown / incomplete load; utilization unavailable')
+
+
+class ExecutionReport(models.Model):
+    _inherit = 'gt.slotting.recommendation'
+
+    transfer_state = fields.Selection(related='picking_id.state', compute_sudo=False)
+    transfer_created_at = fields.Datetime(related='picking_id.create_date', compute_sudo=False)
+    transfer_completed_at = fields.Datetime(related='picking_id.date_done', compute_sudo=False)
+    approval_to_transfer_hours = fields.Float(compute='_compute_durations', aggregator=False)
+    transfer_to_completion_hours = fields.Float(compute='_compute_durations', aggregator=False)
+    approval_to_completion_hours = fields.Float(compute='_compute_durations', aggregator=False)
+    duration_note = fields.Char(compute='_compute_durations')
+
+    @api.depends('approved_at', 'picking_id.create_date', 'picking_id.date_done')
+    def _compute_durations(self):
+        for r in self:
+            dates = (r.approved_at, r.transfer_created_at, r.transfer_completed_at)
+            for key, a, b in (('approval_to_transfer_hours', dates[0], dates[1]),
+                              ('transfer_to_completion_hours', dates[1], dates[2]),
+                              ('approval_to_completion_hours', dates[0], dates[2])):
+                r[key] = (b-a).total_seconds()/3600 if a and b else 0
+            r.duration_note = _('Actual recorded timestamps') if all(dates) else _('Missing timestamps: affected durations are unavailable')
+
+
+class Dashboard(models.AbstractModel):
+    _name = 'gt.slotting.dashboard'
+    _description = 'Authorized warehouse management analytics'
+
+    @api.model
+    def _authorize(self):
+        if not self.env.user.has_group('gt_warehouse_slotting_advisor.group_viewer'):
+            raise AccessError(_('Warehouse Slotting Viewer permission is required.'))
+        self.env['gt.slotting.run'].check_access('read')
+
+    @api.model
+    def get_dashboard(self, filters=None):
+        self._authorize()
+        f = filters or {}
+        if not isinstance(f, dict) or set(f)-{'company_id','warehouse_id','run_id','plan_id','date_start','date_end','abc','category_id','workflow_state'}:
+            raise ValidationError(_('Invalid dashboard filters.'))
+        for key in ('company_id','warehouse_id','run_id','plan_id','category_id'):
+            if f.get(key) and (type(f[key]) is not int or f[key] <= 0):
+                raise ValidationError(_('Filter record IDs must be positive integers.'))
+        companies = self.env.companies & self.env.user.company_ids
+        company = self.env['res.company'].browse(f.get('company_id')) if f.get('company_id') else self.env.company
+        if company not in companies:
+            raise AccessError(_('Company is outside your authorized scope.'))
+        warehouses = self.env.user.slotting_warehouse_ids.filtered(lambda w: w.active and w.company_id == company)
+        warehouses.check_access('read')
+        warehouse = self.env['stock.warehouse'].browse(f['warehouse_id']) if f.get('warehouse_id') else warehouses[:1]
+        if warehouse and warehouse not in warehouses:
+            raise AccessError(_('Warehouse is outside your authorized scope.'))
+        domain = [('company_id','=',company.id), ('warehouse_id','=',warehouse.id or 0), ('state','=','completed')]
+        start, end = None, None
+        for key in ('date_start','date_end'):
+            if f.get(key):
+                try:
+                    d = fields.Date.to_date(f[key])
+                except (ValueError, TypeError):
+                    raise ValidationError(_('Invalid analysis date filter.'))
+                if key == 'date_start':
+                    start = d
+                    domain.append(('date_start','>=',d))
+                else:
+                    end = d
+                    domain.append(('date_end','<=',d))
+        if start and end and start > end:
+            raise ValidationError(_('Analysis start must precede its end.'))
+        runs = self.env['gt.slotting.run'].search(domain, order='finished_at desc, id desc', limit=100)
+        run = self.env['gt.slotting.run'].browse(f['run_id']) if f.get('run_id') else runs[:1]
+        if run:
+            run.check_access('read')
+            if not self.env['gt.slotting.run'].search_count(domain+[('id','=',run.id)]):
+                raise ValidationError(_('Select a completed analysis matching company, warehouse and dates.'))
+        plans = self.env['gt.slotting.plan'].search([('run_id','=',run.id or 0)], order='revision desc', limit=100)
+        plan = self.env['gt.slotting.plan'].browse(f['plan_id']) if f.get('plan_id') else plans[:1]
+        if plan:
+            plan.check_access('read')
+            if plan.run_id != run:
+                raise ValidationError(_('Planning revision must belong to the selected analysis.'))
+        abc = f.get('abc')
+        if abc and abc not in ('a','b','c','unclassified'):
+            raise ValidationError(_('Invalid ABC classification.'))
+        state = f.get('workflow_state')
+        if state and state not in dict(self.env['gt.slotting.recommendation']._fields['workflow_state'].selection):
+            raise ValidationError(_('Invalid recommendation state.'))
+        if f.get('category_id'):
+            category = self.env['product.category'].browse(f['category_id']).exists()
+            if not category:
+                raise ValidationError(_('Unknown product category.'))
+            category.check_access('read')
+        result = dict(company_id=company.id, warehouse_id=warehouse.id or False, run_id=run.id or False,
+            plan_id=plan.id or False, companies=[dict(id=c.id,name=c.name) for c in companies],
+            warehouses=[dict(id=w.id,name=w.name) for w in warehouses],
+            runs=[dict(id=r.id,name=r.name) for r in runs], plans=[dict(id=p.id,name=p.name) for p in plans],
+            empty=not bool(run), kpis=[], abc=[], top_products=[], issues=[], financial=None,
+            analysis_at=fields.Datetime.to_string(run.finished_at) if run else None,
+            snapshot_at=fields.Datetime.to_string(run.snapshot_at) if run else None,
+            projection_days=plan.snapshot.get('policy',{}).get('projection_working_days') if plan else None,
+            scope_note=_('Analysis snapshots; workflow states and active commitments are current. Refresh does not run analysis.'))
+        if not run:
+            return result
+        summary_domain = [('run_id','=',run.id)]
+        rec_domain = [('plan_id','=',plan.id or 0), ('workflow_state','!=','superseded')]
+        if abc:
+            summary_domain.append(('abc','=',abc))
+            rec_domain.append(('abc','=',abc))
+        if f.get('category_id'):
+            summary_domain.append(('category_snapshot_id','=',f['category_id']))
+            rec_domain.append(('category_snapshot_id','=',f['category_id']))
+        if state:
+            rec_domain.append(('workflow_state','=',state))
+        summary = self.env['gt.slotting.product.summary']
+        recs = self.env['gt.slotting.recommendation']
+        def action(model, domain):
+            return dict(type='ir.actions.act_window', res_model=model, view_mode='list,form', domain=domain)
+        def card(key, label, value, model, domain, definition):
+            result['kpis'].append(dict(key=key,label=label,value=value,action=action(model,domain),definition=definition))
+        groups = summary._read_group(summary_domain,['abc'],['__count','events:sum'])
+        products = sum(n for _,n,_ in groups)
+        events = sum(n or 0 for _,_,n in groups)
+        for cls, count, picks in groups:
+            result['abc'].append(dict(key=cls,name=cls.upper() if cls != 'unclassified' else _('Unclassified'),
+                products=count,events=picks,product_share=100*count/products if products else None,
+                event_share=100*picks/events if events else None,
+                action=action(summary._name,summary_domain+[('abc','=',cls)])))
+        card('products',_('Analyzed product variants'),products,summary._name,summary_domain,_('One summary per distinct product variant in this warehouse analysis.'))
+        card('events',_('Physical pick events'),events,summary._name,summary_domain,_('Sum of warehouse product summaries; source-bin repeated totals are excluded.'))
+        card('daily_events',_('Physical picks / working day'),events/run.working_days,summary._name,summary_domain,_('Physical pick events divided by the immutable analysis working days.'))
+        workflow = dict(recs._read_group(rec_domain,['workflow_state'],['__count']))
+        labels = dict(recs._fields['workflow_state'].selection)
+        for key in ('pending','approved','transfer_created','in_progress','completed','stale','deferred','blocked'):
+            d = rec_domain+[('workflow_state','=',key)]
+            card(key, labels[key],workflow.get(key,0),recs._name,d,_('Current workflow stage in the selected revision; completion requires verified full standard transfer execution.'))
+        card('blocked_calculation',_('Physically or financially blocked proposals'),recs.search_count(rec_domain+[('state','=','blocked')]),recs._name,rec_domain+[('state','=','blocked')],_('Selected revision recommendations with blocked calculation eligibility.'))
+        for model, rel in (('gt.slotting.occupancy.line','occupancy_ids'),('gt.slotting.rack.line','rack_ids')):
+            counts = self.env[model]._read_group([('run_id','=',run.id)],['readiness'],['__count'])
+            for readiness, count in counts:
+                card(model+readiness, ('Bins: ' if rel=='occupancy_ids' else 'Racks: ')+dict(self.env[model]._fields['readiness'].selection)[readiness],count,model,
+                     [('run_id','=',run.id),('readiness','=',readiness)],_('Physical occupancy at the displayed stock snapshot time; unknown measurements remain incomplete.'))
+        bins = run.occupancy_ids.filtered(lambda b: b.profile_id and b.profile_id.profile_type == 'bin')
+        valid = bins.filtered(lambda b:b.complete and (b.measurements or {}).get('volume_limit',0))
+        capacity = sum(b.measurements['volume_limit'] for b in valid)
+        result['capacity'] = dict(volume_utilization=100*sum(valid.mapped('occupied_volume'))/capacity if capacity else None,
+            complete=len(valid)==len(bins), known_bins=len(valid), total_bins=len(bins))
+        commitment_domain = [('company_id','=',company.id),('warehouse_id','=',warehouse.id),('state','in',['active','linked'])]
+        card('commitments',_('Active capacity commitments (live)'),self.env['gt.slotting.commitment'].search_count(commitment_domain),'gt.slotting.commitment',commitment_domain,_('Current approved obligations, across analysis runs; these are advisory capacity commitments, not physical reservations.'))
+        result['top_products'] = summary.search(summary_domain,order='events desc, id',limit=10).read(['product_id','events','abc'])
+        result['issues'] = [dict(code=c,count=n,action=action('gt.slotting.exception',[('run_id','=',run.id),('code','=',c)]))
+            for c,n in self.env['gt.slotting.exception']._read_group([('run_id','=',run.id)],['code'],['__count'])]
+        if plan:
+            financial = {}
+            stages = dict(proposed=[('workflow_state','in',['pending','deferred'])],
+                approved=[('workflow_state','in',['approved','transfer_created','in_progress'])],
+                completed=[('workflow_state','=','completed')])
+            for stage, extra in stages.items():
+                totals = recs._read_group(rec_domain+[('state','=','recommended')]+extra,[],['labor_value:sum','relocation_cost:sum','net_benefit:sum'])
+                labor,cost,net = totals[0] if totals else (0,0,0)
+                days = result['projection_days']
+                financial[stage] = dict(labor_value=labor or 0, relocation_cost=cost or 0, net_benefit=net or 0,
+                    payback=(cost/(labor/days)) if labor and days else None,
+                    projected_hours=labor/plan.snapshot['policy']['hourly_labor_cost'] if plan.snapshot['policy'].get('hourly_labor_cost') else None,
+                    action=action(recs._name,rec_domain+[('state','=','recommended')]+extra))
+            result['financial'] = dict(currency=plan.currency_id.name, stages=financial,
+                label=_('Estimated benefits only; completed relocation estimates are not measured labor savings.'))
+        return result
+
+
+class SummaryCategory(models.Model):
+    _inherit = 'gt.slotting.product.summary'
+    category_snapshot_id = fields.Integer(index=True, help='Category identity captured when analysis was generated; zero means legacy unknown.')
+
+
+class RecommendationCategory(models.Model):
+    _inherit = 'gt.slotting.recommendation'
+    category_snapshot_id = fields.Integer(index=True)
+
+
+class CategorySnapshot(models.AbstractModel):
+    _inherit = 'gt.slotting.snapshot'
+
+    @api.model
+    def _store_rows(self, run, rows):
+        if self._name == 'gt.slotting.product.summary':
+            products = self.env['product.product'].browse(list({r['product_id'] for r in rows}))
+            mapping = {p.id:p.categ_id.id for p in products}
+            rows = [dict(r,category_snapshot_id=mapping[r['product_id']]) for r in rows]
+        return super()._store_rows(run,rows)
+
+
+class PlanCategorySnapshot(models.AbstractModel):
+    _inherit = 'gt.slotting.plan.snapshot'
+
+    @api.model
+    def _insert(self, run, values):
+        if self._name == 'gt.slotting.recommendation':
+            products = self.env['product.product'].browse(list({r['product_id'] for r in values}))
+            mapping = {p.id:p.categ_id.id for p in products}
+            values = [dict(r,category_snapshot_id=mapping[r['product_id']]) for r in values]
+        return super()._insert(run,values)
