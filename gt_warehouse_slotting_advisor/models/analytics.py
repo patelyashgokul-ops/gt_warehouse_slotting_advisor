@@ -148,6 +148,10 @@ class Run(models.Model):
         return self._open_results('gt.slotting.exception', _('Data Quality Exceptions'))
 
     def action_run(self):
+        with self.env.cr.savepoint():
+            return self._action_run_transaction()
+
+    def _action_run_transaction(self):
         self.ensure_one()
         self._authorize()
         # Parameterized transaction-scoped advisory lock. No commits in business methods.

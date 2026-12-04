@@ -313,7 +313,7 @@ class TestApproval(SlottingFixture):
         other_category=self.env['product.category'].create({'name':'Restricted category'})
         mutations=[(product_profile,{'length':3}), (self.destination,{'active':False}),
             (dest_profile,{'category_ids':[Command.set(other_category.ids)]}),
-            (dest_profile,{'mixing_policy':'single'}),(dest_profile,{'fixed_load_known':False}),
+            (dest_profile,{'mixing_policy':'mixed'}),(dest_profile,{'fixed_load_known':False}),
             (dest_profile.rack_id,{'max_weight':100})]
         for record,values in mutations:
             with self.subTest(values=values),self.cr.savepoint() as sp:
