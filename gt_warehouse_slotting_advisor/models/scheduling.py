@@ -21,33 +21,31 @@ _logger = logging.getLogger(__name__)
 def occurrence_at(now, timezone, frequency, hour, weekday=0, monthday=1, future=False):
     tz = pytz.timezone(timezone)
     local = pytz.UTC.localize(now).astimezone(tz).replace(tzinfo=None)
-    candidate = local.replace(hour=hour,minute=0,second=0,microsecond=0)
+    anchor = local.replace(hour=hour,minute=0,second=0,microsecond=0)
     if frequency == 'weekly':
-        candidate -= timedelta(days=(candidate.weekday()-weekday)%7)
-    elif frequency == 'monthly':
-        candidate = candidate.replace(day=min(monthday,calendar.monthrange(candidate.year,candidate.month)[1]))
-    def shift(value, direction):
-        if frequency != 'monthly':
-            return value+timedelta(days=direction*(7 if frequency=='weekly' else 1))
-        month = value.year*12+value.month-1+direction
-        year, m = divmod(month,12)
-        return value.replace(year=year,month=m+1,day=min(monthday,calendar.monthrange(year,m+1)[1]))
-    if candidate > local:
-        candidate = shift(candidate,-1)
-    if future:
-        candidate = shift(candidate,1)
-    # Nonexistent wall-clock hour advances to the first valid hour. Ambiguity uses
-    # standard time consistently, so a fall-back hour never creates two identities.
-    try:
-        aware = tz.localize(candidate,is_dst=None)
-    except pytz.NonExistentTimeError:
-        aware = tz.localize(candidate+timedelta(hours=1),is_dst=False)
-    except pytz.AmbiguousTimeError:
-        aware = tz.localize(candidate,is_dst=False)
-    utc = aware.astimezone(pytz.UTC).replace(tzinfo=None)
-    if not future and utc > now:
-        return occurrence_at(now-timedelta(hours=2),timezone,frequency,hour,weekday,monthday)
-    return utc
+        anchor -= timedelta(days=(anchor.weekday()-weekday)%7)
+    candidates = []
+    for offset in (-2,-1,0,1,2):
+        if frequency == 'monthly':
+            year, month = divmod(anchor.year*12+anchor.month-1+offset,12)
+            candidate = anchor.replace(year=year,month=month+1,day=min(monthday,calendar.monthrange(year,month+1)[1]))
+        else:
+            candidate = anchor+timedelta(days=offset*(7 if frequency=='weekly' else 1))
+        # Use a single standard-time occurrence in a repeated wall-clock hour.
+        # A skipped wall-clock time advances to the first valid local minute.
+        for minute in range(1441):
+            try:
+                aware = tz.localize(candidate+timedelta(minutes=minute),is_dst=None)
+                break
+            except pytz.AmbiguousTimeError:
+                aware = tz.localize(candidate+timedelta(minutes=minute),is_dst=False)
+                break
+            except pytz.NonExistentTimeError:
+                continue
+        else:
+            raise ValidationError(_('Cannot resolve the configured local schedule time.'))
+        candidates.append(aware.astimezone(pytz.UTC).replace(tzinfo=None))
+    return min(d for d in candidates if d>now) if future else max(d for d in candidates if d<=now)
 
 
 class SchedulePolicy(models.Model):

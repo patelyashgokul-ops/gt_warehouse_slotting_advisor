@@ -63,7 +63,7 @@ class Comparison(models.Model):
         bconf, fconf = baseline.configuration, followup.configuration
         if not bconf.get('physical_pick_definition') or bconf.get('physical_pick_definition') != fconf.get('physical_pick_definition'):
             raise ValidationError(_('Comparison unavailable: compatible physical pick definitions were not captured.'))
-        for key in ('operation_types','timezone','hourly_labor_cost','currency_id'):
+        for key in ('operation_types','operation_scope','timezone','hourly_labor_cost','currency_id'):
             if bconf.get(key) != fconf.get(key):
                 raise ValidationError(_('Comparison requires review: incompatible operation, timezone or financial assumptions.'))
         if sorted(baseline.source_scope) != sorted(followup.source_scope):
@@ -90,6 +90,9 @@ class Comparison(models.Model):
         f_lines = self.env['gt.slotting.velocity.line'].search([('run_id','=',followup.id),('product_id','in',recommendations.product_id.ids)])
         rows = []
         for product in recommendations.product_id:
+            if (not bconf.get('product_semantics',{}).get(str(product.id)) or
+                    bconf['product_semantics'].get(str(product.id)) != fconf.get('product_semantics',{}).get(str(product.id))):
+                raise ValidationError(_('Comparison unavailable: captured inventory UoM semantics are unknown or incompatible.'))
             bl = b_lines.filtered(lambda l:l.product_id==product)
             fl = f_lines.filtered(lambda l:l.product_id==product)
             if not bl or not fl or any(l.history_status != 'reliable' for l in bl|fl) or not sum(bl.mapped('events')) or not sum(fl.mapped('events')):

@@ -202,7 +202,8 @@ class Run(models.Model):
                   'policy_name': policy.name, 'physical_pick_definition': 'completed-picking-product-source-v1',
                   'location_profiles': {str(p.location_id.id): dict(access_seconds=p.access_seconds,
                       accessibility=p.accessibility, length=p.length, width=p.width, height=p.height,
-                      rack_id=p.rack_id.id) for p in self.env['gt.slotting.location.profile'].search([
+                      rack_id=p.rack_id.id, parent_path=p.location_id.parent_path,active=p.location_id.active,usage=p.location_id.usage,
+                      storage_category_id=p.location_id.storage_category_id.id) for p in self.env['gt.slotting.location.profile'].search([
                           ('company_id', '=', self.company_id.id), ('warehouse_id', '=', self.warehouse_id.id)])},
                   'gross_load_assumption': 'Unknown packages block; loose-stock weight excludes fixed rack equipment.'}
         super().write({'configuration': config, 'source_scope': self.source_bin_ids.ids, 'snapshot_at': fields.Datetime.now()})
@@ -213,6 +214,10 @@ class Run(models.Model):
             ('company_id','=',self.company_id.id),('product_id','in',self.summary_ids.product_id.ids)])
         config['product_profile_ready'] = len(product_profiles.filtered(lambda p:p.readiness=='ready'))
         config['product_profile_total'] = self.total_products
+        config['product_semantics'] = {str(p.id):dict(uom_id=p.uom_id.id,rounding=p.uom_id.rounding,
+            relative_uom_id=p.uom_id.relative_uom_id.id,relative_factor=p.uom_id.relative_factor) for p in self.summary_ids.product_id}
+        config['operation_scope'] = dict(pick_type=self.warehouse_id.pick_type_id.id,pack_type=self.warehouse_id.pack_type_id.id,
+            operations=[dict(id=t.id,code=t.code) for t in policy.picking_type_ids])
         config['bin_profile_ready'] = sum(1 for b in live['bins'].values() if b.get('profile_id')
             and self.env['gt.slotting.location.profile'].browse(b['profile_id']).readiness=='ready')
         config['bin_profile_total'] = sum(1 for b in live['bins'].values() if b.get('profile_id'))
