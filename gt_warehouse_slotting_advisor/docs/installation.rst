@@ -29,6 +29,14 @@ Administrator installation
    Neither installation nor scheduling defaults move stock. Both scheduling controls
    start disabled. No commercial demonstration inventory loads automatically.
 
+Before relocation, a standard Inventory administrator should enable Storage
+Locations in Inventory / Configuration / Settings when location navigation is
+needed. In Inventory / Configuration / Operation Types, include Archived records
+and verify the selected warehouse's Internal Transfers operation type is active.
+Unarchive it if appropriate. It must be an internal operation of that exact company
+and warehouse. The advisor does not activate native operation types automatically.
+An inactive type blocks draft-transfer creation with a configuration message.
+
 Upgrading
 ---------
 Back up first. Test the proposed build against a copy of your database and
