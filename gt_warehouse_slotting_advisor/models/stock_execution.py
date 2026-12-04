@@ -501,6 +501,14 @@ class MoveLine(models.Model):
             raise AccessError(_('Advisor line identity, ownership and locations cannot be modified.'))
         if linked and any(p.state in ('done', 'cancel') for p in linked) and {'quantity', 'picked'} & values.keys():
             raise AccessError(_('Completed relocation quantities cannot be edited.'))
+        if linked and 'quantity' in values:
+            for picking in linked.sudo():
+                rec = picking.slotting_recommendation_id
+                if self.env['stock.move.line'].sudo().search_count([
+                        ('product_id','=',rec.product_id.id),('location_id','=',rec.source_id.id),
+                        ('state','not in',['done','cancel']),('quantity','>',0),
+                        ('id','not in',picking.move_line_ids.ids)]):
+                    raise ValidationError(_('Unrelated source reservations must be resolved through their own operations.'))
         with self.env.cr.savepoint():
             result = super().write(values)
             linked._slotting_integrity()

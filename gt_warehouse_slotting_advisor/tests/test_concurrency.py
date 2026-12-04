@@ -32,7 +32,7 @@ def independent_process(method):
         # finish. A separate fully initialized Odoo process provides real request
         # concurrency without releasing/patching that production registry lock.
         script=Path(__file__).with_name('run_concurrency.py')
-        result=subprocess.run([sys.executable,str(script),config.rcfile,self.cr.dbname,method.__name__],
+        result=subprocess.run([sys.executable,str(script),config['config'],self.cr.dbname,method.__name__],
             capture_output=True,text=True,timeout=110)
         evidence=Path('.test/warehouse_slotting_advisor/phase_04')/(method.__name__+'.log')
         evidence.parent.mkdir(parents=True,exist_ok=True)
