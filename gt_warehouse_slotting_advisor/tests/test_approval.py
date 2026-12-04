@@ -588,3 +588,5 @@ class TestApproval(SlottingFixture):
         self.rejects(hostile.action_approve)
         self.assertFalse(rec.commitment_id)
         self.assertEqual(rec.snapshot,original)
+        revised=rec.env['gt.slotting.plan'].with_context(active_test=False)._generate(run,predecessor=rec.plan_id)
+        self.assertEqual(revised.recommendation_ids.state,'blocked')

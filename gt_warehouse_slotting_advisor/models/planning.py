@@ -109,7 +109,8 @@ class Plan(models.Model):
     def _generate(self, run, predecessor=None, forced=None):
         # A caller catching an exception cannot commit a partially completed scenario.
         with self.env.cr.savepoint():
-            return self._build(run, predecessor=predecessor, forced=forced)
+            return self.with_context(active_test=True)._build(run.with_context(active_test=True),
+                predecessor=predecessor, forced=forced)
 
     @api.model
     def _build(self, run, predecessor=None, forced=None):

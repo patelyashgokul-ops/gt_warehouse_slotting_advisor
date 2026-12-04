@@ -10,4 +10,7 @@ from odoo.addons.stock.tests.test_move import TestStockMove as _NativeStockMove
 
 @tagged('post_install', '-at_install', '-standard')
 class TestNativeStockMove(_NativeStockMove):
-    pass
+    test_in_1 = _NativeStockMove.test_in_1
+    test_out_1 = _NativeStockMove.test_out_1
+    test_putaway_1 = _NativeStockMove.test_putaway_1
+    test_unreserve_1 = _NativeStockMove.test_unreserve_1
