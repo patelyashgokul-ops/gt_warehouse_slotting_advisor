@@ -284,11 +284,21 @@ class TestAnalytics(SlottingFixture):
         standard = self.env['stock.storage.category'].create({'name': 'Standard zero-load restriction', 'max_weight': 0})
         self.destination.storage_category_id = standard
         self.assertIn('STORAGE_CATEGORY_RESTRICTION', check()['reasons'])
+        standard.write({'max_weight': 10000, 'allow_new_product': 'same'})
+        self.assertIn('STORAGE_CATEGORY_RESTRICTION', check()['reasons'])
+        standard.write({'allow_new_product': 'mixed', 'product_capacity_ids': [(0, 0, {'product_id': self.product.id, 'quantity': 5})]})
+        self.assertIn('STORAGE_CATEGORY_RESTRICTION', check()['reasons'])
+        self.destination.storage_category_id = False
         self.stock(product=other, location=self.destination, qty=-1)
+        projected = service.validate_placements(run.id, [dict(product_id=self.product.id, quantity=10,
+            source_id=self.bin.id, destination_id=self.destination.id,
+            obligations=[dict(product_id=other.id, quantity=1)])])[0]
+        self.assertIn('MIXING_RESTRICTION', projected['reasons'])
         self.destination.active = False
         self.assertIn('INVALID_LOCATION_PROFILE', check()['reasons'])
         self.assertIn('INVALID_LOCATION_PROFILE', check(self.bin)['reasons'])
         self.assertIn('WAREHOUSE_SCOPE_MISMATCH', check(self.warehouse2.lot_stock_id)['reasons'])
+        self.rejects(lambda: check(self.warehouse_b.lot_stock_id))
 
     def test_T276_T284_T287_T290_security_and_immutability(self):
         run = self.request()
@@ -301,6 +311,8 @@ class TestAnalytics(SlottingFixture):
             self.rejects(lambda role=role: run.occupancy_ids.with_user(self.users[role]).write({'occupied_weight': 42}))
         self.rejects(lambda: run.unlink())
         self.rejects(lambda: run.action_run())
+        self.rejects(lambda: self.env['gt.slotting.occupancy.line'].with_user(self.users['manager']).with_context(slotting_internal=True).create({'run_id': run.id, 'location_id': self.bin.id}))
+        self.rejects(lambda: run.occupancy_ids.with_user(self.users['manager']).unlink())
         old = run.configuration.copy()
         run.policy_id.with_user(self.users['manager']).write({'abc_a': 70})
         self.assertEqual(old, run.configuration)
@@ -576,6 +588,18 @@ class TestAnalytics(SlottingFixture):
         run.action_run()
         self.assertEqual(run.state, 'failed')
         self.assertFalse(run.occupancy_ids)
+
+    @mute_logger('odoo.addons.gt_warehouse_slotting_advisor.models.analytics')
+    def test_hidden_picks_cannot_appear_as_zero_history(self):
+        run = self.request()
+        self.stock(qty=10)
+        self.pick()
+        self.env['ir.access'].create(dict(name='Test restricted history rows',
+            model_id=self.env['ir.model']._get('stock.move.line').id, operation='r',
+            domain="[('product_id', '!=', %d)]" % self.product.id))
+        run.action_run()
+        self.assertEqual(run.state, 'failed')
+        self.assertFalse(run.summary_ids)
 
     @mute_logger('odoo.addons.gt_warehouse_slotting_advisor.models.analytics')
     def test_standard_inventory_permission_required_and_viewer_scope(self):
