@@ -8,6 +8,7 @@ from unittest.mock import patch
 from odoo import Command
 from odoo.tests import tagged
 from odoo.exceptions import AccessError, ValidationError
+from odoo.service.model import call_kw
 
 from .test_configuration import SlottingFixture
 from .test_planning import TestPlanning
@@ -486,3 +487,35 @@ class TestApproval(SlottingFixture):
             destination=rec.destination_id.complete_name,quantity=100,source_before=before[0],destination_before=before[1],
             source_after=self.qty(self.bin),destination_after=self.qty(self.destination),transfer=picking.id,
             state=picking.state,commitment=rec.commitment_id.state,events=rec.audit_ids.mapped('event_type'))))
+
+    def test_P4_T084_T127_actual_import_and_rpc(self):
+        rec,picking=self.transfer()
+        move=picking.move_ids
+        self.rejects(lambda:call_kw(move,'write',[move.ids,{'location_dest_id':self.bin.id}],{'context':{'slotting_service':True}}))
+        self.rejects(lambda:call_kw(rec,'_workflow_write',[rec.ids,{'workflow_state':'completed'}],{}))
+        self.rejects(lambda:call_kw(self.env['gt.slotting.audit'],'_emit',[rec.id,'FAKE'],{}))
+        xmlid=move.export_data(['id'])['datas'][0][0]
+        result=move.load(['id','product_uom_qty'],[[xmlid,'1']])
+        self.assertTrue(result['messages'])
+        self.assertEqual(move.product_uom_qty,199)
+        self.assertEqual(picking.location_dest_id,self.destination)
+
+    def test_P4_T006_T011_T122_cross_company_and_blocked(self):
+        rec=self.approved()
+        user=self.env['res.users'].create(dict(name='Other company manager',login='p4_other_company_manager',
+            company_id=self.other_company.id,company_ids=[Command.set(self.other_company.ids)],
+            slotting_warehouse_ids=[Command.set(self.warehouse_b.ids)],group_ids=[Command.set([
+                self.env.ref('base.group_user').id,self.env.ref('stock.group_stock_user').id,
+                self.env.ref('gt_warehouse_slotting_advisor.group_manager').id])]))
+        self.rejects(lambda:rec.with_user(user).action_approve())
+        self.rejects(lambda:rec.audit_ids.with_user(user).read())
+        for model in ('gt.slotting.audit','gt.slotting.commitment','gt.slotting.recommendation'):
+            scoped=self.env[model].with_user(user)
+            self.assertFalse(scoped.search([('company_id','=',self.company.id)]))
+            self.assertEqual(scoped._read_group([('company_id','=',self.company.id)],[],['__count'])[0][0],0)
+        rec.action_cancel('Close fixture commitment')
+        self.product.tracking='lot'
+        action=rec.plan_id.action_revision()
+        blocked=rec.env['gt.slotting.plan'].browse(action['res_id']).recommendation_ids
+        self.assertEqual(blocked.state,'blocked')
+        self.rejects(blocked.action_approve)
