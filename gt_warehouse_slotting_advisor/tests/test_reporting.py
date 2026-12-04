@@ -668,6 +668,38 @@ class TestReporting(SlottingFixture):
         self.assertEqual(data['run_id'],run.id)
         self.rejects(lambda:self.dashboard(category_id=current.id))
 
+    def test_complete_26_step_business_workflow(self):
+        rec, baseline, followup = self.completed_cohort()
+        comparison = self.env['gt.slotting.comparison'].with_user(self.users['planner'])._generate(
+            baseline, followup, rec)
+        self.assertEqual(self.cards(self.dashboard(run_id=baseline.id))['completed'], 1)
+        policy = baseline.policy_id.with_user(self.users['manager'])
+        with patch.object(fields.Datetime, 'now', return_value=datetime(2026, 12, 1)):
+            policy.write(dict(scheduled_analysis=True, execution_user_id=self.users['planner'].id,
+                schedule_source_ids=[Command.set(baseline.source_bin_ids.ids)], schedule_generate_plan=True,
+                lookback_days=30, analysis_working_days=20, notify_manager=True))
+        before = self.safety()
+        run_count = self.env['gt.slotting.run'].search_count([('warehouse_id', '=', self.warehouse.id)])
+        plan_count = self.env['gt.slotting.plan'].search_count([('warehouse_id', '=', self.warehouse.id)])
+        job = policy._scheduled_occurrence(datetime(2026, 12, 4, 3))
+        self.assertEqual(job.state, 'completed', job.failure_summary)
+        self.assertEqual(job.run_id.state, 'completed')
+        self.assertTrue(job.plan_id)
+        self.assertEqual(job, policy._scheduled_occurrence(datetime(2026, 12, 4, 3)))
+        self.assertEqual(self.env['gt.slotting.run'].search_count([('warehouse_id', '=', self.warehouse.id)]), run_count + 1)
+        self.assertEqual(self.env['gt.slotting.plan'].search_count([('warehouse_id', '=', self.warehouse.id)]), plan_count + 1)
+        self.assertEqual(before, self.safety())
+        self.assertFalse(job.plan_id.recommendation_ids.filtered(lambda r: r.approved_at or r.commitment_id or r.picking_id))
+        self.assertTrue(job.activity_ids)
+        self.assertTrue(self.env['gt.slotting.audit'].search_count([('recommendation_id', '=', rec.id)]))
+        _logger.info('P5_COMPLETE_26_STEP_WORKFLOW %s', json.dumps(dict(
+            baseline=baseline.id, followup=followup.id, recommendation=rec.id,
+            transfer=picking_data(rec.picking_id), approved_quantity=rec.quantity,
+            actual_quantity=rec.actual_quantity, source_quantity=self.qty(self.bin),
+            destination_quantity=self.qty(self.destination), comparison=comparison.read()[0],
+            scheduled_execution=job.id, scheduled_run=job.run_id.id, scheduled_plan=job.plan_id.id,
+            replay_idempotent=True, scheduler_no_stock_effects=True), default=str))
+
     def test_completion_timestamp_uses_native_picking_clock(self):
         rec, picking = self.transfer()
         picking.action_confirm()
