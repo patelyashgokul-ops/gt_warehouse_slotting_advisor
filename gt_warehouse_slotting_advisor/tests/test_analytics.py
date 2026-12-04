@@ -232,6 +232,9 @@ class TestAnalytics(SlottingFixture):
         self.execute(run)
         self.assertEqual(run.rack_ids.occupied_weight, 200)
         service = self.env['gt.slotting.measurement']
+        eligibility = service.source_eligibility(run.id, self.product.id, self.bin.id)
+        self.assertTrue(eligibility['eligible'])
+        self.assertEqual(eligibility['executable'], 100)
         same = service.with_user(self.users['planner']).validate_placement(run.id, self.product.id, 100, self.bin.id, self.destination.id)
         self.assertTrue(same['eligible'], same)
         self.assertEqual(same['available_rack_load'], 10)
@@ -253,14 +256,17 @@ class TestAnalytics(SlottingFixture):
         owner = self.env['res.partner'].create({'name': 'Consignor'})
         package = self.env['stock.package'].create({})
         self.stock(qty=10, owner_id=owner, package_id=package)
+        self.stock(qty=5, owner_id=owner)
         self.execute(run)
         sku = self.env['gt.slotting.measurement'].source_eligibility(run.id, self.product.id, self.bin.id)
-        self.assertEqual(sku['physical'], 10)
-        self.assertEqual(sku['unsupported'], 10)
+        self.assertEqual(sku['physical'], 15)
+        self.assertEqual(sku['unsupported'], 15)
         self.assertEqual(sku['executable'], 0)
         self.assertTrue({'PACKAGED_STOCK_PRESENT', 'THIRD_PARTY_OWNED_STOCK'} <= set(sku['reasons']))
         row = run.occupancy_ids.filtered(lambda r: r.location_id == self.bin)
         self.assertFalse(row.complete)
+        self.assertEqual(row.occupied_weight, 10)  # known loose consigned stock remains included
+        self.assertEqual(len(run.exception_ids.filtered(lambda r: r.code == 'THIRD_PARTY_OWNED_STOCK')), 1)
 
     def test_T268_T275_compatibility(self):
         run = self.request()
@@ -278,11 +284,19 @@ class TestAnalytics(SlottingFixture):
         dp = self.Location.search([('location_id', '=', self.destination.id)])
         dp.write({'category_ids': [(6, 0, [category.id])]})
         self.assertIn('CATEGORY_RESTRICTION', check()['reasons'])
+        child_category = self.env['product.category'].create({'name': 'Allowed descendant', 'parent_id': category.id})
+        self.product.categ_id = child_category
+        self.assertNotIn('CATEGORY_RESTRICTION', check()['reasons'])
         dp.write({'category_ids': [(5, 0, 0)]})
         other = self.env['product.product'].create({'name': 'Different SKU', 'is_storable': True})
         self.physical_profile(product=other)
         self.stock(product=other, location=self.destination, qty=1)
         self.assertIn('MIXING_RESTRICTION', check()['reasons'])
+        dp.write({'mixing_policy': 'category'})
+        self.assertIn('MIXING_RESTRICTION', check()['reasons'])
+        other.categ_id = child_category
+        self.assertTrue(check()['eligible'])
+        dp.write({'mixing_policy': 'single'})
         standard = self.env['stock.storage.category'].create({'name': 'Standard zero-load restriction', 'max_weight': 0})
         self.destination.storage_category_id = standard
         self.assertIn('STORAGE_CATEGORY_RESTRICTION', check()['reasons'])
@@ -321,6 +335,7 @@ class TestAnalytics(SlottingFixture):
         exception = run.exception_ids.filtered(lambda e: e.severity == 'blocking')[:1]
         exception.with_user(self.users['manager']).action_acknowledge()
         self.assertEqual(exception.severity, 'blocking')
+        self.assertFalse(self.env['gt.slotting.measurement'].source_eligibility(run.id, self.product.id, self.bin.id)['eligible'])
         self.users['planner'].write({'slotting_warehouse_ids': [(6, 0, [self.warehouse2.id])]})
         scoped = self.env['gt.slotting.run'].with_user(self.users['planner'])
         self.assertFalse(scoped.search([('id', '=', run.id)]))
@@ -449,6 +464,10 @@ class TestAnalytics(SlottingFixture):
             company_id=self.other_company.id, warehouse_id=self.warehouse_b.id, policy_id=policy.id,
             date_start='2026-11-01', date_end='2026-11-30', working_days=20,
             source_bin_ids=[(6, 0, [self.warehouse_b.lot_stock_id.id])]))
+        self.env['gt.slotting.location.profile'].with_company(self.other_company).create(dict(
+            company_id=self.other_company.id, warehouse_id=self.warehouse_b.id,
+            location_id=self.warehouse_b.lot_stock_id.id, profile_type='rack', max_weight=100))
+        self.env['stock.quant'].with_company(self.other_company)._update_available_quantity(self.product, self.warehouse_b.lot_stock_id, 10)
         foreign.action_run()
         self.assertEqual(foreign.state, 'completed')
         planner = self.env['gt.slotting.run'].with_user(self.users['planner'])
@@ -456,6 +475,7 @@ class TestAnalytics(SlottingFixture):
         self.assertFalse(planner._read_group([('id', '=', foreign.id)], ['warehouse_id'], ['__count']))
         self.rejects(lambda: foreign.with_user(self.users['planner']).export_data(['name']))
         for model in ('gt.slotting.occupancy.line', 'gt.slotting.exception', 'gt.slotting.rack.line', 'gt.slotting.velocity.line', 'gt.slotting.product.summary'):
+            self.assertTrue(self.env[model].search([('run_id', '=', foreign.id)]))
             scoped = self.env[model].with_user(self.users['planner'])
             self.assertFalse(scoped.search([('run_id', '=', foreign.id)]))
             self.assertFalse(scoped._read_group([('run_id', '=', foreign.id)], ['company_id'], ['__count']))
