@@ -287,6 +287,9 @@ class Measurement(models.AbstractModel):
             reasons.add('WAREHOUSE_SCOPE_MISMATCH')
         if source_id not in live['bins'] or destination_id not in live['bins']:
             return dict(eligible=False, reasons=['WAREHOUSE_SCOPE_MISMATCH'], complete=False)
+        if not finite_positive(quantity):
+            return dict(eligible=False, reasons=['UNSUPPORTED_STOCK_CONFIGURATION'],
+                        required_weight=None, required_volume=None, complete=False)
         if source_id == destination_id:
             reasons.add('INVALID_LOCATION_PROFILE')
         b = live['bins'][destination_id]
@@ -328,13 +331,15 @@ class Measurement(models.AbstractModel):
             reasons.add('MIXING_RESTRICTION')
         if dp.mixing_policy == 'category' and any(p.categ_id != product.categ_id for p in others):
             reasons.add('MIXING_RESTRICTION')
-        weight = quantity * profile.effective_weight if profile and finite_positive(quantity) else 0
-        volume = quantity * profile.effective_volume if profile and finite_positive(quantity) else 0
+        weight = quantity * profile.effective_weight if profile and finite_positive(profile.effective_weight) else None
+        volume = quantity * profile.effective_volume if profile and finite_positive(profile.effective_volume) else None
         measures = b['measurements']
         available_w, available_v = measures['remaining_weight'], measures['remaining_volume']
         if available_w is None or available_v is None:
             reasons.add('MISSING_BIN_CAPACITY')
-        elif weight + extra_weight > available_w + 1e-9 or volume + extra_volume > available_v + 1e-9:
+        if weight is None or volume is None:
+            reasons.add('INVALID_PRODUCT_MEASUREMENTS')
+        elif available_w is not None and available_v is not None and (weight + extra_weight > available_w + 1e-9 or volume + extra_volume > available_v + 1e-9):
             reasons.add('BIN_OVER_CAPACITY')
         source_racks = {rid for rid, rack in live['racks'].items() if source_id in rack['measurements']['member_location_ids']}
         destination_racks = {rid for rid, rack in live['racks'].items() if destination_id in rack['measurements']['member_location_ids']}
@@ -345,7 +350,9 @@ class Measurement(models.AbstractModel):
             rack = live['racks'][rid]
             available_rack = rack['measurements']['remaining_weight']
             # Existing source stock already contributes to the same aggregate rack load.
-            increment = extra_weight + (0 if rid in source_racks else weight)
+            increment = extra_weight + (0 if rid in source_racks else weight or 0)
+            if weight is None:
+                reasons.add('UNKNOWN_PHYSICAL_LOAD')
             if not rack['complete'] or available_rack is None:
                 reasons.add('UNKNOWN_PHYSICAL_LOAD')
             elif increment > available_rack + 1e-9:
@@ -358,7 +365,7 @@ class Measurement(models.AbstractModel):
                                                   location_qty=occupied.get(product_id, 0)):
                 reasons.add('STORAGE_CATEGORY_RESTRICTION')
             cat_weight = self.env['product.template']._get_weight_uom_id_from_ir_config_parameter()._compute_quantity(category.max_weight, self.env.ref('uom.product_uom_kgm'), round=False)
-            if b['occupied_weight'] + weight + extra_weight > cat_weight + 1e-9:
+            if weight is None or b['occupied_weight'] + weight + extra_weight > cat_weight + 1e-9:
                 reasons.add('STORAGE_CATEGORY_RESTRICTION')
             caps = category.product_capacity_ids.filtered(lambda c: c.product_id == product)
             if caps and occupied.get(product_id, 0) + quantity > caps.quantity:
@@ -369,6 +376,6 @@ class Measurement(models.AbstractModel):
                 reasons.add('STORAGE_CATEGORY_RESTRICTION')
         return dict(eligible=not reasons, reasons=sorted(reasons), required_weight=weight, required_volume=volume,
             available_bin_weight=available_w, available_bin_volume=available_v, available_rack_load=available_rack,
-            restrictions=restrictions, complete=b['complete'],
+            restrictions=restrictions, complete=b['complete'] and weight is not None and volume is not None,
             assumptions=['Fixed orientation; no geometric packing guarantee', 'Live measurements are not reservations',
                          'Category descendants accepted; exact category for category mixing', 'Full source SKU only'])

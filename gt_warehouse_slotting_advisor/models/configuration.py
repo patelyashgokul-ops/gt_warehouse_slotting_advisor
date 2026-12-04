@@ -124,7 +124,7 @@ class LocationProfile(models.Model):
     length = fields.Float(string='Usable length (m)')
     width = fields.Float(string='Usable width (m)')
     height = fields.Float(string='Usable height (m)')
-    volume = fields.Float(string='Usable volume (mÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³)')
+    volume = fields.Float(string='Usable volume (m³)')
     max_weight = fields.Float(string='Supported gross load (kg)')
     category_ids = fields.Many2many('product.category', string='Allowed product categories')
     mixing_policy = fields.Selection([('single','Single SKU'),('mixed','Mixed SKUs')], default='single', required=True)
@@ -174,10 +174,10 @@ class ProductProfile(models.Model):
     width = fields.Float(string='Unit width (m)')
     height = fields.Float(string='Unit height (m)')
     weight = fields.Float(string='Unit weight override (kg)', help='Explicit company-specific measurement per inventory unit.')
-    volume = fields.Float(string='Unit volume override (mÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³)')
+    volume = fields.Float(string='Unit volume override (m³)')
     physical_source = fields.Selection([('override','Company override'),('standard','Standard product')], default='override', required=True)
     effective_weight = fields.Float(compute='_compute_effective', string='Effective unit weight (kg)')
-    effective_volume = fields.Float(compute='_compute_effective', string='Effective unit volume (m?)')
+    effective_volume = fields.Float(compute='_compute_effective', string='Effective unit volume (m³)')
 
     @api.depends('physical_source','weight','volume','product_id.weight','product_id.volume')
     def _compute_effective(self):

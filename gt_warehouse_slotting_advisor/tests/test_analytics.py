@@ -231,6 +231,10 @@ class TestAnalytics(SlottingFixture):
         self.assertFalse(row.complete)
         self.assertIsNone(row.measurements['remaining_weight'])
         self.assertFalse(run.rack_ids.complete)
+        proposed = self.env['gt.slotting.measurement'].with_user(self.users['planner']).validate_placement(
+            run.id, self.product.id, 10, self.bin.id, self.destination.id)
+        self.assertFalse(proposed['eligible'])
+        self.assertIsNone(proposed['required_weight'])
         _logger.info('SLOTTING_MISSING_WEIGHT %s', json.dumps(run.exception_ids.filtered(lambda e: e.code == 'MISSING_PRODUCT_WEIGHT')[:1].read(['code', 'severity', 'title', 'detail', 'product_id', 'location_id'])))
 
     def test_T254_T261_racks_and_full_source(self):
