@@ -1,6 +1,4 @@
 """Authorized snapshot analytics. No stock writes, calculation engine or shared cache."""
-from collections import defaultdict
-
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
@@ -241,6 +239,9 @@ class Dashboard(models.AbstractModel):
         capacity = sum(b.measurements['volume_limit'] for b in valid)
         result['capacity'] = dict(volume_utilization=100*sum(valid.mapped('occupied_volume'))/capacity if capacity else None,
             complete=len(valid)==len(bins), known_bins=len(valid), total_bins=len(bins))
+        result['readiness'] = dict(product_ready=run.configuration.get('product_profile_ready'),
+            product_total=run.configuration.get('product_profile_total'),bin_ready=run.configuration.get('bin_profile_ready'),
+            bin_total=run.configuration.get('bin_profile_total'))
         commitment_domain = [('company_id','=',company.id),('warehouse_id','=',warehouse.id),('state','in',['active','linked'])]
         card('commitments',_('Active capacity commitments (live)'),self.env['gt.slotting.commitment'].search_count(commitment_domain),'gt.slotting.commitment',commitment_domain,_('Current approved obligations, across analysis runs; these are advisory capacity commitments, not physical reservations.'))
         result['categories'] = [dict(id=i,name=n) for i,n in summary._read_group([('run_id','=',run.id),('category_snapshot_id','>',0)],['category_snapshot_id','category_name'],[])]
@@ -279,30 +280,6 @@ class RecommendationCategory(models.Model):
     projected_hours_snapshot = fields.Float(string='Projected labor hours (snapshot)')
     daily_value_snapshot = fields.Float(string='Daily estimated labor value (snapshot)')
     snapshot_metrics_known = fields.Boolean(help='False on legacy rows without independently stored raw portfolio measures.')
-
-
-class CategorySnapshot(models.AbstractModel):
-    _inherit = 'gt.slotting.snapshot'
-
-    @api.model
-    def _store_rows(self, run, rows):
-        if self._name == 'gt.slotting.product.summary':
-            products = self.env['product.product'].browse(list({r['product_id'] for r in rows}))
-            mapping = {p.id:p.categ_id.id for p in products}
-            rows = [dict(r,category_snapshot_id=mapping[r['product_id']]) for r in rows]
-        return super()._store_rows(run,rows)
-
-
-class PlanCategorySnapshot(models.AbstractModel):
-    _inherit = 'gt.slotting.plan.snapshot'
-
-    @api.model
-    def _insert(self, run, values):
-        if self._name == 'gt.slotting.recommendation':
-            products = self.env['product.product'].browse(list({r['product_id'] for r in values}))
-            mapping = {p.id:p.categ_id.id for p in products}
-            values = [dict(r,category_snapshot_id=mapping[r['product_id']]) for r in values]
-        return super()._insert(run,values)
 
 
 class PlanActivities(models.Model):

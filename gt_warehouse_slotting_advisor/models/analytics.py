@@ -209,6 +209,14 @@ class Run(models.Model):
         service = self.env['gt.slotting.measurement']
         live = service._measure(self, locations)
         self._picking_history(locations, live)
+        product_profiles = self.env['gt.slotting.product.profile'].search([
+            ('company_id','=',self.company_id.id),('product_id','in',self.summary_ids.product_id.ids)])
+        config['product_profile_ready'] = len(product_profiles.filtered(lambda p:p.readiness=='ready'))
+        config['product_profile_total'] = self.total_products
+        config['bin_profile_ready'] = sum(1 for b in live['bins'].values() if b.get('profile_id')
+            and self.env['gt.slotting.location.profile'].browse(b['profile_id']).readiness=='ready')
+        config['bin_profile_total'] = sum(1 for b in live['bins'].values() if b.get('profile_id'))
+        super().write({'configuration':config})
         service._store(self, live)
         super().write({'total_bins': len(live['bins']), 'total_racks': len(live['racks']),
                        'blocking_count': self.env['gt.slotting.exception'].search_count([('run_id', '=', self.id), ('severity', '=', 'blocking')]),
