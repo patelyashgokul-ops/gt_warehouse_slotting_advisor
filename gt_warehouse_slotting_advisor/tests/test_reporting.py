@@ -203,6 +203,7 @@ class TestReporting(SlottingFixture):
         self.assertEqual(occurrence_at(datetime(2027,2,28,4),'UTC','monthly',2,monthday=31),datetime(2027,2,28,2))
         self.assertEqual(occurrence_at(datetime(2027,2,28,4),'UTC','monthly',2,monthday=31,future=True),datetime(2027,3,31,2))
         self.assertEqual(occurrence_at(datetime(2026,11,1,8),'America/New_York','daily',1),datetime(2026,11,1,6))
+        self.assertEqual(occurrence_at(datetime(2026,11,1,5,30),'America/New_York','daily',1,future=True),datetime(2026,11,1,6))
         self.assertEqual(occurrence_at(datetime(2026,3,8,8),'America/New_York','daily',2),datetime(2026,3,8,7))
 
     def test_P5_T068_T088_scheduler_idempotent_no_stock_effects(self):
@@ -295,7 +296,7 @@ class TestReporting(SlottingFixture):
 
     def test_P5_T030_T031_weighted_capacity_and_warning_evidence(self):
         run=self.request()
-        self.physical_profile(volume=.01,weight=1)
+        self.physical_profile(volume=.01,weight=1,length=.3,width=.3,height=.3)
         rack=self.storage(limit=500)
         a=self.Location.search([('location_id','=',self.bin.id)])
         b=self.Location.search([('location_id','=',self.destination.id)])

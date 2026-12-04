@@ -109,22 +109,24 @@
         <field name="location_id" />
         <field name="profile_id" />
         <field name="occupied_volume" />
-        <field name="volume_limit" invisible="not complete" />
-        <field name="remaining_volume" invisible="not complete" />
-        <field name="volume_utilization" invisible="not complete" />
+        <field name="volume_limit" invisible="not complete or not volume_capacity_known" />
+        <field name="remaining_volume" invisible="not complete or not volume_capacity_known" />
+        <field name="volume_utilization" invisible="not complete or volume_limit &lt;= 0" />
         <field name="occupied_weight" />
-        <field name="weight_limit" />
-        <field name="remaining_weight" invisible="not complete" />
-        <field name="weight_utilization" invisible="not complete" />
+        <field name="weight_limit" invisible="not complete or not weight_capacity_known" />
+        <field name="remaining_weight" invisible="not complete or not weight_capacity_known" />
+        <field name="weight_utilization" invisible="not complete or weight_limit &lt;= 0" />
         <field name="pending_volume" invisible="not projected_complete" />
         <field name="committed_volume" invisible="not projected_complete" />
         <field name="projected_volume" invisible="not projected_complete" />
         <field name="projected_weight" invisible="not projected_complete" />
-        <field name="projected_utilization" invisible="not projected_complete" />
+        <field name="projected_utilization" invisible="not projected_complete or volume_limit &lt;= 0" />
         <field name="complete" />
         <field name="projected_complete" />
         <field name="readiness" />
         <field name="capacity_note" />
+        <field name="weight_capacity_known" column_invisible="True" />
+        <field name="volume_capacity_known" column_invisible="True" />
       </list>
     </field>
   </record>
@@ -150,17 +152,18 @@
         <field name="warehouse_id" />
         <field name="profile_id" />
         <field name="descendant_count" />
-        <field name="weight_limit" />
+        <field name="weight_limit" invisible="not complete or not weight_capacity_known" />
         <field name="occupied_weight" />
         <field name="additional_weight" invisible="not projected_complete" />
         <field name="projected_weight" invisible="not projected_complete" />
-        <field name="remaining_weight" invisible="not complete" />
-        <field name="weight_utilization" invisible="not complete" />
-        <field name="projected_utilization" invisible="not projected_complete" />
+        <field name="remaining_weight" invisible="not complete or not weight_capacity_known" />
+        <field name="weight_utilization" invisible="not complete or weight_limit &lt;= 0" />
+        <field name="projected_utilization" invisible="not projected_complete or weight_limit &lt;= 0" />
         <field name="complete" />
         <field name="projected_complete" />
         <field name="readiness" />
         <field name="capacity_note" />
+        <field name="weight_capacity_known" column_invisible="True" />
       </list>
     </field>
   </record>

@@ -87,6 +87,7 @@ class RackReport(models.Model):
     projected_complete = fields.Boolean(compute='_compute_report')
     descendant_count = fields.Integer(compute='_compute_report')
     capacity_note = fields.Char(compute='_compute_report')
+    weight_capacity_known = fields.Boolean(compute='_compute_report')
 
     @api.depends('measurements', 'complete')
     def _compute_report(self):
@@ -94,6 +95,7 @@ class RackReport(models.Model):
             m = r.measurements or {}
             p = m.get('reporting', {})
             r.weight_limit = m.get('weight_limit') or 0
+            r.weight_capacity_known = m.get('weight_limit') is not None
             r.projected_weight = p.get('projected_weight', 0)
             r.additional_weight = p.get('additional_weight', 0)
             r.projected_complete = bool(p.get('projected_complete'))
