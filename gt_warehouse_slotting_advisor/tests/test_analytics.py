@@ -197,6 +197,7 @@ class TestAnalytics(SlottingFixture):
         _logger.info('SLOTTING_BIN_SAMPLE %s', json.dumps(row.measurements))
         sku = self.env['gt.slotting.measurement'].source_eligibility(run.id, self.product.id, self.bin.id)
         self.assertEqual(sku['unreserved'], 65)
+        self.assertEqual(sku['unsupported'], 35)
         self.assertEqual(sku['executable'], 0)
         self.assertEqual(capacity(2, 500, 1.2, 300)['remaining_weight'], 200)
         self.assertEqual(capacity(2, 500, 2, 500)['readiness'], 'full')

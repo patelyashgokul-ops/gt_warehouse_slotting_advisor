@@ -187,6 +187,8 @@ class Run(models.Model):
         policy = self.policy_id
         config = {'abc_a': policy.abc_a, 'abc_b': policy.abc_b, 'projection_working_days': policy.projection_working_days,
                   'working_days': self.working_days, 'operation_types': policy.picking_type_ids.ids,
+                  'operation_type_details': [{'id': t.id, 'name': t.display_name, 'code': t.code} for t in policy.picking_type_ids],
+                  'source_bin_details': [{'id': loc.id, 'name': loc.complete_name} for loc in self.source_bin_ids],
                   'timezone': self.analysis_tz, 'near_capacity_percent': 80,
                   'policy_name': policy.name, 'gross_load_assumption': 'Unknown packages block; loose-stock weight excludes fixed rack equipment.'}
         super().write({'configuration': config, 'source_scope': self.source_bin_ids.ids, 'snapshot_at': fields.Datetime.now()})
@@ -223,12 +225,14 @@ class Run(models.Model):
         events = {}
         unreliable = set()
         issues = set()
+        observed_pairs = set()
         for line in lines:
             move = line.move_id
             # Standard packing/dispatch legs are never physical collection analytics.
             if move.picking_type_id == self.warehouse_id.pack_type_id:
                 continue
             if move.picking_type_id.code == 'internal' and move.picking_type_id != self.warehouse_id.pick_type_id:
+                observed_pairs.add((line.product_id.id, line.location_id.id))
                 unreliable.add(line.product_id.id)
                 issues.add(('AMBIGUOUS_PICK_OPERATION', line.product_id.id, line.location_id.id, 0))
                 continue
@@ -256,6 +260,7 @@ class Run(models.Model):
             if move.location_dest_id.usage in ('supplier', 'inventory', 'production'):
                 continue
             if not delivery or ambiguous:
+                observed_pairs.add((line.product_id.id, line.location_id.id))
                 unreliable.add(line.product_id.id)
                 issues.add(('AMBIGUOUS_PICK_OPERATION', line.product_id.id, line.location_id.id, 0))
                 continue
@@ -265,6 +270,7 @@ class Run(models.Model):
                     uom = uom.relative_uom_id
                 return uom.id
             if root(line.uom_id) != root(line.product_id.uom_id):
+                observed_pairs.add((line.product_id.id, line.location_id.id))
                 unreliable.add(line.product_id.id)
                 issues.add(('INVALID_UOM_CONVERSION', line.product_id.id, line.location_id.id, 0))
                 continue
@@ -281,7 +287,7 @@ class Run(models.Model):
             row['last_pick'] = max(row['last_pick'], value['last_pick'])
             counts[product] += 1
         source_ids = set(sources.ids)
-        for key in live['skus']:
+        for key in set(live['skus']) | observed_pairs:
             grouped.setdefault(key, {'events': 0, 'quantity': 0})
             counts.setdefault(key[0], 0)
             if key[1] not in source_ids:

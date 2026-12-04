@@ -127,7 +127,9 @@ class Measurement(models.AbstractModel):
                     else:
                         b['complete'] = False
             if reasons:
-                sku['unsupported'] += positive  # union at quant level, never subtract repeatedly
+                # Reservations affect their actual quantity; tracked/owned/packaged or
+                # unmeasured quants affect the entire quant. Their union is counted once.
+                sku['unsupported'] += positive if reasons - {'RESERVED_STOCK_PRESENT'} else min(positive, max(0, quant.reserved_quantity))
             sku['reasons'].update(reasons)
             for code in reasons:
                 issue(code, product.id, loc.id)
@@ -246,10 +248,25 @@ class Measurement(models.AbstractModel):
 
         Caller supplies commitments for future Phase 3 workflows; they are never persisted.
         """
+        return self.validate_placements(run_id, [dict(product_id=product_id, quantity=quantity,
+            source_id=source_id, destination_id=destination_id, obligations=obligations)])[0]
+
+    def validate_placements(self, run_id, proposals):
+        """Batch validation against one live measurement. No capacity commitments are made."""
+        if not proposals or len(proposals) > 500:
+            raise ValidationError(_('Supply between one and 500 proposals per validation batch.'))
         run = self.env['gt.slotting.run'].browse(run_id)
         self._scope(run)
         run._authorize()  # capacity planning requires planner permission and standard stock access
         live = self._measure(run, run._locations())
+        products = {p['product_id'] for p in proposals}
+        products.update(o['product_id'] for p in proposals for o in p.get('obligations') or [])
+        profiles = self.env['gt.slotting.product.profile'].search([
+            ('company_id', '=', run.company_id.id), ('product_id', 'in', list(products))])
+        profile_map = {p.product_id.id: p for p in profiles}
+        return [self._validate_placement(run, live, profile_map, **proposal) for proposal in proposals]
+
+    def _validate_placement(self, run, live, profile_map, product_id, quantity, source_id, destination_id, obligations=None):
         product = self.env['product.product'].with_context(active_test=False).browse(product_id)
         product.check_access('read')
         # Browse each explicitly, including identical-source requests.
@@ -269,7 +286,7 @@ class Measurement(models.AbstractModel):
         reasons.update(source_sku.get('reasons', ['UNSUPPORTED_STOCK_CONFIGURATION']))
         if not finite_positive(quantity) or product.uom_id.compare(quantity, source_sku.get('physical', 0)) != 0:
             reasons.add('UNSUPPORTED_STOCK_CONFIGURATION')
-        profile = self.env['gt.slotting.product.profile'].search([('company_id', '=', run.company_id.id), ('product_id', '=', product_id)], limit=1)
+        profile = profile_map.get(product_id, self.env['gt.slotting.product.profile'])
         dp = self.env['gt.slotting.location.profile'].browse(b['profile_id'])
         if not profile or profile.readiness != 'ready' or not profile.storage_eligible:
             reasons.add('INVALID_PRODUCT_MEASUREMENTS')
@@ -291,7 +308,7 @@ class Measurement(models.AbstractModel):
             amount = obligation['quantity']
             if not finite_positive(amount) or (other.company_id and other.company_id != run.company_id):
                 raise ValidationError(_('Projected obligations require positive quantities and company-consistent products.'))
-            op = self.env['gt.slotting.product.profile'].search([('company_id', '=', run.company_id.id), ('product_id', '=', other.id)], limit=1)
+            op = profile_map.get(other.id, self.env['gt.slotting.product.profile'])
             if not op or op.readiness != 'ready':
                 reasons.add('INVALID_PRODUCT_MEASUREMENTS')
             else:
