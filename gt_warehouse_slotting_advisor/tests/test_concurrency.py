@@ -15,7 +15,9 @@ import sys
 from psycopg2.errors import DeadlockDetected, SerializationFailure
 from odoo import api
 from odoo.exceptions import ValidationError
-from odoo.tests import TransactionCase, tagged
+from odoo.tests import tagged
+from odoo.tests.common import BaseCase, get_db_name
+from odoo.orm.registry import Registry
 from odoo.tools import config
 
 from .concurrency_fixture import build_case
@@ -32,7 +34,7 @@ def independent_process(method):
         # finish. A separate fully initialized Odoo process provides real request
         # concurrency without releasing/patching that production registry lock.
         script=Path(__file__).with_name('run_concurrency.py')
-        result=subprocess.run([sys.executable,str(script),config['config'],self.cr.dbname,method.__name__],
+        result=subprocess.run([sys.executable,str(script),config['config'],self.database,method.__name__],
             capture_output=True,text=True,timeout=110)
         evidence=Path('.test/warehouse_slotting_advisor/phase_04')/(method.__name__+'.log')
         evidence.parent.mkdir(parents=True,exist_ok=True)
@@ -42,7 +44,13 @@ def independent_process(method):
 
 
 @tagged('post_install','-at_install','slotting_concurrency')
-class TestSlottingConcurrency(TransactionCase):
+class TestSlottingConcurrency(BaseCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.database=get_db_name()
+        cls.registry=Registry(cls.database)
+
     def fixture(self, case):
         # Explicit test-only commits, never business-method commits. Each fixture
         # is an isolated company retained in the disposable database as evidence.
@@ -180,15 +188,16 @@ class TestSlottingConcurrency(TransactionCase):
         _logger.info('PHASE4_CONCURRENCY %s',json.dumps(dict(case='standard_inbound',results=result)))
 
     def test_P4_T062_T064_rollback_and_snapshot(self):
-        warehouse=self.env['stock.warehouse'].search([],limit=1)
+        with self.registry.cursor() as cr:
+            warehouse_id=api.Environment(cr,1,{})['stock.warehouse'].search([],limit=1).id
         with self.registry.cursor() as first, self.registry.cursor() as second:
-            first.execute('SELECT slotting_lock_version FROM stock_warehouse WHERE id=%s',[warehouse.id])
+            first.execute('SELECT slotting_lock_version FROM stock_warehouse WHERE id=%s',[warehouse_id])
             initial=first.fetchone()[0]
-            first.execute('UPDATE stock_warehouse SET slotting_lock_version=slotting_lock_version+1 WHERE id=%s',[warehouse.id])
+            first.execute('UPDATE stock_warehouse SET slotting_lock_version=slotting_lock_version+1 WHERE id=%s',[warehouse_id])
             first.rollback()
             second.execute('SET LOCAL lock_timeout=\'2s\'')
-            api.Environment(second,1,{})['gt.slotting.stock.fence']._lock([warehouse.id])
-            second.execute('SELECT slotting_lock_version FROM stock_warehouse WHERE id=%s',[warehouse.id])
+            api.Environment(second,1,{})['gt.slotting.stock.fence']._lock([warehouse_id])
+            second.execute('SELECT slotting_lock_version FROM stock_warehouse WHERE id=%s',[warehouse_id])
             self.assertEqual(second.fetchone()[0],initial+1)
             second.rollback()
 
