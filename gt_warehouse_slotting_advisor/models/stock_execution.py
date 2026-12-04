@@ -478,6 +478,9 @@ class MoveLine(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        if any('move_id' not in v or 'picking_id' not in v for v in vals_list):
+            defaults = self.default_get(['move_id','picking_id'])
+            vals_list = [dict(defaults, **values) for values in vals_list]
         parents = self.env['stock.picking'].browse([v['picking_id'] for v in vals_list if v.get('picking_id')])
         moves = self.env['stock.move'].browse([v['move_id'] for v in vals_list if v.get('move_id')])
         linked = (parents | moves.picking_id)._slotting_linked()
