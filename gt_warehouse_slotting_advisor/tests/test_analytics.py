@@ -131,6 +131,15 @@ class TestAnalytics(SlottingFixture):
         self.assertEqual(run.total_events, 2)
         self.assertEqual(sum(run.velocity_ids.mapped('quantity')), 11)
         self.assertEqual(run.total_products, 1)
+        other_policy = self.policy(warehouse_id=self.warehouse2.id,
+                                  picking_type_ids=[(6, 0, [self.warehouse2.out_type_id.id])])
+        other_run = self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(
+            company_id=self.company.id, warehouse_id=self.warehouse2.id, policy_id=other_policy.id,
+            date_start=run.date_start, date_end=run.date_end, analysis_tz=run.analysis_tz, working_days=1,
+            source_bin_ids=[(6, 0, [self.warehouse2.lot_stock_id.id])]))
+        self.execute(other_run)
+        self.assertEqual(other_run.summary_ids.events, 1)
+        self.assertEqual(other_run.summary_ids.quantity, 5)
 
     def test_T208_T209_T213_T215_T222_internal_relationships(self):
         run = self.request()
@@ -623,18 +632,19 @@ class TestAnalytics(SlottingFixture):
         self.assertEqual(run.state, 'failed')
         self.assertFalse(run.summary_ids)
 
-    def test_nonfinite_physical_quantity_blocks_capacity(self):
+    def test_standard_stock_rejects_nonfinite_quantity(self):
         run = self.request()
         self.physical_profile()
         self.storage()
         self.stock(qty=10)
         quant = self.env['stock.quant'].search([('product_id', '=', self.product.id), ('location_id', '=', self.bin.id)])
-        quant.write({'quantity': float('nan')})
+        # The installed Odoo 20 Float conversion rejects this before it reaches SQL.
+        with self.assertRaises((ValueError, ValidationError)), self.cr.savepoint():
+            quant.write({'quantity': float('nan')})
         self.execute(run)
         row = run.occupancy_ids.filtered(lambda r: r.location_id == self.bin)
-        self.assertFalse(row.complete)
-        self.assertIsNone(row.measurements['remaining_weight'])
-        self.assertTrue(run.exception_ids.filtered(lambda e: e.code == 'UNKNOWN_PHYSICAL_LOAD'))
+        self.assertTrue(row.complete)
+        self.assertEqual(row.occupied_weight, 20)
 
     @mute_logger('odoo.addons.gt_warehouse_slotting_advisor.models.analytics')
     def test_standard_inventory_permission_required_and_viewer_scope(self):
