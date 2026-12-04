@@ -20,6 +20,37 @@ _logger=logging.getLogger(__name__)
 
 @tagged('post_install','-at_install','slotting_phase5')
 class TestReporting(SlottingFixture):
+    def test_P6_capacity_60_85_and_linked_obligation_once(self):
+        run=self.setup_plan(alternatives=1)
+        self.stock(qty=1)  # 199 remaining after the real historical pick -> full source 200.
+        self.stock(location=self.destination,qty=1200)
+        profiles=self.Location.search([('warehouse_id','=',self.warehouse.id)])
+        profiles.filtered(lambda p:p.profile_type=='bin').write({'max_weight':10000})
+        profiles.filtered(lambda p:p.profile_type=='rack').write({'max_weight':20000})
+        self.pick(bins=[self.env.ref('stock.stock_location_suppliers')],quantities=[300],
+            operation=self.warehouse.in_type_id,destination=self.destination,state='draft')
+        rec=self.generate(run).recommendation_ids.filtered(lambda r:r.source_id==self.bin).with_user(self.users['manager'])
+        self.assertEqual(rec.quantity,200);rec.action_approve()
+        def snapshot():
+            fresh=self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(
+                company_id=self.company.id,warehouse_id=self.warehouse.id,policy_id=run.policy_id.id,
+                source_bin_ids=[Command.set(run.source_bin_ids.ids)],date_start=run.date_start,
+                date_end=run.date_end,analysis_tz='UTC',working_days=1))
+            self.execute(fresh)
+            dest=fresh.occupancy_ids.filtered(lambda b:b.location_id==self.destination)
+            self.assertAlmostEqual(dest.occupied_volume,1.2)
+            self.assertAlmostEqual(dest.pending_volume,.3)
+            self.assertAlmostEqual(dest.committed_volume,.2)
+            self.assertAlmostEqual(dest.volume_utilization,60)
+            self.assertAlmostEqual(dest.projected_utilization,85)
+            return dest
+        before=snapshot();rec.action_create_transfer();after=snapshot()
+        self.assertAlmostEqual(before.projected_volume,after.projected_volume)
+        _logger.info('P6_CAPACITY_60_85 %s',json.dumps(dict(physical=after.occupied_volume,
+            pending=after.pending_volume,distinct_commitment=after.committed_volume,
+            physical_utilization=after.volume_utilization,projected_utilization=after.projected_utilization,
+            linked_transfer_counted_once=True)))
+
     request=TestApproval.request
     physical_profile=TestApproval.physical_profile
     storage=TestApproval.storage

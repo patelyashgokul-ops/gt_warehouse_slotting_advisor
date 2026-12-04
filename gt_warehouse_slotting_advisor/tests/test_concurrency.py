@@ -12,7 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from psycopg2.errors import DeadlockDetected, SerializationFailure
+from psycopg2.errors import DeadlockDetected, SerializationFailure, UniqueViolation
 from odoo import api
 from odoo.exceptions import ValidationError
 from odoo.tests import tagged
@@ -68,7 +68,7 @@ class TestSlottingConcurrency(BaseCase):
                         profile=env['gt.slotting.product.profile'].create(dict(company_id=ids[0],product_id=ids[1]))
                         env.flush_all();cr.commit();return dict(outcome='success',id=profile.id,retries=retry)
                     except (SerializationFailure,DeadlockDetected):cr.rollback()
-                    except ValidationError:
+                    except (ValidationError, UniqueViolation):
                         cr.rollback();return dict(outcome='blocked',retries=retry)
             raise AssertionError('Whole-transaction retry exhausted')
         with ThreadPoolExecutor(max_workers=2) as pool:results=list(pool.map(worker,range(2)))

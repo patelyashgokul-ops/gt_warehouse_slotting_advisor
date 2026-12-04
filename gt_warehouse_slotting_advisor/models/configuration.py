@@ -1,4 +1,5 @@
 import math
+from psycopg2.errors import UniqueViolation
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 
@@ -33,8 +34,12 @@ class Configuration(models.AbstractModel):
         if any(set(v) & {'create_uid','create_date','write_uid','write_date'} for v in vals_list):
             raise AccessError(_('Audit metadata is maintained by Odoo.'))
         self._lock_companies([v.get('company_id') or self.env.company.id for v in vals_list])
-        records = super().create(vals_list)
-        records._validate_configuration()
+        try:
+            with self.env.cr.savepoint():
+                records = super().create(vals_list)
+                records._validate_configuration()
+        except UniqueViolation as exc:
+            self._duplicate_configuration_error(exc)
         return records
 
     def write(self, vals):
@@ -42,9 +47,20 @@ class Configuration(models.AbstractModel):
         if set(vals) & {'create_uid','create_date','write_uid','write_date'}:
             raise AccessError(_('Audit metadata is maintained by Odoo.'))
         self._lock_companies(self.company_id.ids + ([vals['company_id']] if vals.get('company_id') else []))
-        result = super().write(vals)
-        self._validate_configuration()
+        try:
+            with self.env.cr.savepoint():
+                result = super().write(vals)
+                self._validate_configuration()
+        except UniqueViolation as exc:
+            self._duplicate_configuration_error(exc)
         return result
+
+    def _duplicate_configuration_error(self, error):
+        expected = {self._table + suffix for suffix in (
+            '_active_warehouse_unique', '_active_location_unique', '_active_product_unique')}
+        if error.diag.constraint_name in expected:
+            raise ValidationError(_('An active profile already exists for this company and resource.')) from error
+        raise error
 
     def unlink(self):
         self._authorize()
@@ -86,7 +102,8 @@ class Policy(models.Model):
     _name = 'gt.slotting.policy'
     _inherit = ['gt.slotting.configuration']
     _description = 'Warehouse slotting policy'
-    _active_warehouse_unique = models.UniqueIndex('(company_id, warehouse_id) WHERE active')
+    _active_warehouse_unique = models.UniqueIndex('(company_id, warehouse_id) WHERE active',
+        'An active policy already exists for this company and warehouse.')
 
     name = fields.Char(required=True)
     warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True)
@@ -133,7 +150,8 @@ class LocationProfile(models.Model):
     _name = 'gt.slotting.location.profile'
     _inherit = ['gt.slotting.configuration']
     _description = 'Rack and bin profile'
-    _active_location_unique = models.UniqueIndex('(company_id, location_id) WHERE active')
+    _active_location_unique = models.UniqueIndex('(company_id, location_id) WHERE active',
+        'An active profile already exists for this company and location.')
     _rec_name = 'location_id'
 
     warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True)
@@ -189,7 +207,8 @@ class ProductProfile(models.Model):
     _inherit = ['gt.slotting.configuration']
     _description = 'Product variant physical profile'
     _rec_name = 'product_id'
-    _active_product_unique = models.UniqueIndex('(company_id, product_id) WHERE active')
+    _active_product_unique = models.UniqueIndex('(company_id, product_id) WHERE active',
+        'An active profile already exists for this company and product.')
 
     product_id = fields.Many2one('product.product', required=True, check_company=True)
     storage_eligible = fields.Boolean()
