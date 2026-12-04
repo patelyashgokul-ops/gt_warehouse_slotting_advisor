@@ -24,7 +24,8 @@ class TestBenchmark(SlottingFixture):
         cls.users['planner'].write({'group_ids': [(4, cls.env.ref('stock.group_stock_user').id)]})
 
     def test_batch_1000_products_100_bins_10000_done_lines(self):
-        diagnostic=open('.test/warehouse_slotting_advisor/phase_04/performance_thread.txt','w')
+        phase='phase_05' if self.cr.dbname.startswith('gt_slotting_p5_') else 'phase_04'
+        diagnostic=open('.test/warehouse_slotting_advisor/'+phase+'/performance_thread.txt','w')
         self.addCleanup(diagnostic.close)
         faulthandler.dump_traceback_later(90,repeat=True,file=diagnostic)
         self.addCleanup(faulthandler.cancel_dump_traceback_later)
@@ -90,6 +91,18 @@ class TestBenchmark(SlottingFixture):
         plan = self.env['gt.slotting.plan'].browse(action['res_id'])
         self.assertEqual(plan.recommended_count, 500)
         self.assertEqual(plan.blocked_count, 500)
+        if self.cr.dbname.startswith('gt_slotting_p5_'):
+            dashboard=self.env['gt.slotting.dashboard'].with_user(self.users['viewer'])
+            self.env.invalidate_all()
+            queries_before=self.cr.sql_log_count
+            started=time.monotonic()
+            result=dashboard.get_dashboard(dict(company_id=self.company.id,warehouse_id=self.warehouse.id,run_id=run.id))
+            dashboard_seconds=time.monotonic()-started
+            self.assertEqual(next(k['value'] for k in result['kpis'] if k['key']=='products'),1000)
+            self.assertLessEqual(len(result['top_products']),10)
+            _logger.info('P5_DASHBOARD_BENCHMARK %s',json.dumps(dict(products=1000,configured_bins=100,
+                historical_move_lines=done_lines,dashboard_seconds=dashboard_seconds,
+                dashboard_queries=self.cr.sql_log_count-queries_before,payload_bytes=len(json.dumps(result,default=str)))))
         _logger.info('PHASE3_BENCHMARK %s', json.dumps(dict(products=1000, configured_bins=100,
             historical_move_lines=done_lines, sources=plan.evaluated_sources,
             evaluated_candidates=plan.evaluated_candidates, recommended=plan.recommended_count,

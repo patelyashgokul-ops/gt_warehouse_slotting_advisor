@@ -45,7 +45,7 @@ class TestReporting(SlottingFixture):
         cls.product.write({'is_storable':True})
 
     def dashboard(self,**filters):
-        return self.env['gt.slotting.dashboard'].with_user(self.users['viewer']).get_dashboard(dict(company_id=self.company.id,warehouse_id=self.warehouse.id,**filters))
+        return self.env['gt.slotting.dashboard'].with_user(self.users['viewer']).get_dashboard(dict(dict(company_id=self.company.id,warehouse_id=self.warehouse.id),**filters))
 
     def cards(self,data):
         return {k['key']:k['value'] for k in data['kpis']}
@@ -278,6 +278,80 @@ class TestReporting(SlottingFixture):
         for name in ['payback','roi']:
             self.assertFalse(fields_info[name].get('aggregator'))
         self.assertTrue(self.env['stock.picking'].with_user(self.users['operator']).get_views([(False,'list')],{}))
+
+    def test_P5_T006_T007_failed_run_never_default_and_unauthorized_ids(self):
+        run=self.setup_plan(alternatives=1)
+        model=type(self.env['gt.slotting.measurement'])
+        failed=self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(company_id=self.company.id,
+            warehouse_id=self.warehouse.id,policy_id=run.policy_id.id,source_bin_ids=[Command.set(run.source_bin_ids.ids)],
+            date_start=run.date_start,date_end=run.date_end,working_days=1,analysis_tz='UTC'))
+        with patch.object(model,'_measure',side_effect=ValidationError('Deliberate measurement failure')):
+            failed.action_run()
+        self.assertEqual(failed.state,'failed')
+        self.assertEqual(self.dashboard()['run_id'],run.id)
+        self.rejects(lambda:self.dashboard(run_id=failed.id))
+        plan=self.generate(run)
+        self.rejects(lambda:self.dashboard(warehouse_id=self.warehouse2.id,plan_id=plan.id))
+
+    def test_P5_T030_T031_weighted_capacity_and_warning_evidence(self):
+        run=self.request()
+        self.physical_profile(volume=.01,weight=1)
+        rack=self.storage(limit=500)
+        a=self.Location.search([('location_id','=',self.bin.id)])
+        b=self.Location.search([('location_id','=',self.destination.id)])
+        a.write(dict(volume=1,length=1,width=1,height=1))
+        b.write(dict(volume=9,length=3,width=3,height=1))
+        self.stock(qty=90);self.stock(location=self.destination,qty=450)
+        self.execute(run)
+        data=self.dashboard()
+        self.assertAlmostEqual(data['capacity']['volume_utilization'],54)
+        self.assertEqual(run.rack_ids.readiness,'over')
+        self.assertTrue(run.exception_ids.filtered(lambda e:e.code=='RACK_OVER_CAPACITY'))
+        self.assertEqual(run.rack_ids.occupied_weight,540)
+        _logger.info('P5_WEIGHTED_RACK_WARNING %s',json.dumps(dict(capacity=data['capacity'],rack=run.rack_ids.read()[0]),default=str))
+
+    def test_P5_T046_T048_T052_T061_T062_incomparable_actual_runs(self):
+        rec,baseline,followup=self.completed_cohort()
+        comparison=self.env['gt.slotting.comparison'].with_user(self.users['planner'])
+        self.rejects(lambda:comparison._prepare(followup,baseline,rec))
+        policy=baseline.policy_id.with_user(self.users['manager'])
+        policy.write({'picking_type_ids':[Command.set([self.warehouse.int_type_id.id])]})
+        incompatible=self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(company_id=self.company.id,
+            warehouse_id=self.warehouse.id,policy_id=policy.id,source_bin_ids=[Command.set(baseline.source_bin_ids.ids)],
+            date_start=followup.date_start,date_end=followup.date_end,working_days=1,analysis_tz='UTC'))
+        self.execute(incompatible)
+        self.rejects(lambda:comparison._prepare(baseline,incompatible,rec))
+        policy.write({'picking_type_ids':[Command.set([self.warehouse.out_type_id.id])]})
+        self.Location.search([('location_id','=',self.destination.id)]).write({'access_seconds':12})
+        changed=self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(company_id=self.company.id,
+            warehouse_id=self.warehouse.id,policy_id=policy.id,source_bin_ids=[Command.set(baseline.source_bin_ids.ids)],
+            date_start=followup.date_start,date_end=followup.date_end,working_days=1,analysis_tz='UTC'))
+        self.execute(changed)
+        self.rejects(lambda:comparison._prepare(baseline,changed,rec))
+
+    def test_P5_T102_T108_cross_company_export_and_print(self):
+        own=self.request();self.execute(own)
+        user=self.env['res.users'].create(dict(name='Company B report manager',login='p5_company_b_manager',
+            company_id=self.other_company.id,company_ids=[Command.set([self.other_company.id])],
+            slotting_warehouse_ids=[Command.set([self.warehouse_b.id])],group_ids=[Command.set([
+                self.env.ref('base.group_user').id,self.env.ref('stock.group_stock_user').id,
+                self.env.ref('gt_warehouse_slotting_advisor.group_manager').id])]))
+        other=self.env(user=user.id,context={'allowed_company_ids':[self.other_company.id]},su=False)
+        policy=other['gt.slotting.policy'].create(dict(name='Restricted Company B',company_id=self.other_company.id,
+            warehouse_id=self.warehouse_b.id,manager_id=user.id,picking_type_ids=[Command.set([self.warehouse_b.out_type_id.id])]))
+        run=other['gt.slotting.run'].create(dict(company_id=self.other_company.id,warehouse_id=self.warehouse_b.id,
+            policy_id=policy.id,source_bin_ids=[Command.set([self.warehouse_b.lot_stock_id.id])],date_start='2026-11-01',date_end='2026-11-30',working_days=20,analysis_tz='UTC'))
+        run.action_run();self.assertEqual(run.state,'completed')
+        viewer=self.users['viewer']
+        self.assertEqual(own.with_user(viewer).export_data(['name'])['datas'],[[own.name]])
+        self.rejects(lambda:run.with_user(viewer).export_data(['name','configuration']))
+        report=self.env['report.gt_warehouse_slotting_advisor.warehouse_summary'].with_user(viewer)
+        self.assertEqual(report._get_report_values([own.id])['doc_ids'],[own.id])
+        self.rejects(lambda:report._get_report_values([run.id]))
+        self.rejects(lambda:report.with_user(self.users['operator'])._get_report_values([own.id]))
+        html=self.env['ir.actions.report'].with_user(viewer)._render_qweb_html('gt_warehouse_slotting_advisor.warehouse_summary',[own.id])[0]
+        self.assertIn(b'Estimated Warehouse Improvement Summary',html)
+        _logger.info('P5_EXPORT_SECURITY authorized=%s denied_company=%s printable_bytes=%s',own.id,run.company_id.id,len(html))
 
 
 def picking_data(picking):
