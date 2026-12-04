@@ -190,6 +190,18 @@ class ExecutionReport(models.Model):
                         ('summary','=','Slotting recommendation awaits approval')]).unlink()
         return result
 
+    def _unknown_export_fields(self):
+        if not self.env.user.has_group('stock.group_stock_user'):
+            return set()
+        dates = (self.approved_at, self.transfer_created_at, self.transfer_completed_at)
+        return {key for key, a, b in (
+            ('approval_to_transfer_hours', dates[0], dates[1]),
+            ('transfer_to_completion_hours', dates[1], dates[2]),
+            ('approval_to_completion_hours', dates[0], dates[2])) if not (a and b)}
+
+    def _export_rows(self, fields, *, _is_toplevel_call=True):
+        return _export_with_unknowns(self, fields, super()._export_rows, _is_toplevel_call)
+
 
 class Dashboard(models.AbstractModel):
     _name = 'gt.slotting.dashboard'

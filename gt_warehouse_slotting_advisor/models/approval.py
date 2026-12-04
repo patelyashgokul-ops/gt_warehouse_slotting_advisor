@@ -184,7 +184,7 @@ class RecommendationApproval(models.Model):
         if not self.plan_id.run_id.policy_id.notify_manager:
             return
         manager = self.plan_id.run_id.policy_id.manager_id
-        if (not manager or not manager.has_group('gt_warehouse_slotting_advisor.group_manager')
+        if (not manager or not manager.active or not manager.has_group('gt_warehouse_slotting_advisor.group_manager')
                 or self.company_id not in manager.company_ids or self.warehouse_id not in manager.slotting_warehouse_ids):
             return
         todo = self.env.ref('mail.mail_activity_data_todo')

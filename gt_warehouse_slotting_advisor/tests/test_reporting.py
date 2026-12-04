@@ -270,6 +270,33 @@ class TestReporting(SlottingFixture):
         rec.activity_ids.sudo().unlink()
         self.assertEqual(rec.workflow_state,'deferred')
         self.rejects(lambda:rec.with_user(self.users['operator']).export_data(['hourly_labor_cost','net_benefit']))
+        self.users['manager'].active = False
+        rec._review_activity('Slotting relocation requires review')
+        self.assertFalse(rec.activity_ids)
+
+    def test_P5_T047_T100_T109_report_edges_and_unknown_duration_export(self):
+        rec, baseline, followup = self.completed_cohort()
+        policy = self.policy(warehouse_id=self.warehouse2.id,
+            picking_type_ids=[Command.set([self.warehouse2.out_type_id.id])])
+        other = self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(
+            company_id=self.company.id, warehouse_id=self.warehouse2.id, policy_id=policy.id,
+            source_bin_ids=[Command.set([self.warehouse2.lot_stock_id.id])],
+            date_start='2026-12-02', date_end='2026-12-03', working_days=1, analysis_tz='UTC'))
+        self.execute(other)
+        comparison = self.env['gt.slotting.comparison'].with_user(self.users['planner'])
+        self.rejects(lambda: comparison._prepare(baseline, other, rec))
+        wizard = self.env['gt.slotting.comparison.wizard'].with_user(self.users['planner']).create(dict(
+            warehouse_id=self.warehouse.id, baseline_id=baseline.id, followup_id=followup.id,
+            recommendation_ids=[Command.set(rec.ids)]))
+        self.rejects(lambda: wizard.with_user(self.users['viewer']).action_generate())
+        for model in ('gt.slotting.product.summary', 'gt.slotting.velocity.line'):
+            self.assertTrue(self.env[model].with_user(self.users['viewer']).get_views(
+                [(False, 'graph'), (False, 'pivot')], {}))
+        pending = self.generate(followup).recommendation_ids[:1]
+        values = pending.with_user(self.users['manager']).export_data(
+            ['name', 'approval_to_transfer_hours', 'transfer_to_completion_hours', 'approval_to_completion_hours'])['datas']
+        self.assertEqual(values, [[pending.name, 'Not available', 'Not available', 'Not available']])
+        self.assertEqual(pending.with_user(self.users['viewer']).export_data(['name'])['datas'], [[pending.name]])
 
     def test_P5_T089_T091_T094_actual_capacity_summary_activity(self):
         run = self.request()
