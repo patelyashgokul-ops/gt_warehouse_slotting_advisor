@@ -326,7 +326,7 @@ class Dashboard(models.AbstractModel):
         valid = bins.filtered(lambda b:b.complete and (b.measurements or {}).get('volume_limit',0))
         capacity = sum(b.measurements['volume_limit'] for b in valid)
         unprofiled_stock=run.occupancy_ids.filtered(lambda b:not b.configured_bin and b.product_count>0)
-        result['capacity'] = dict(volume_utilization=100*sum(valid.mapped('occupied_volume'))/capacity if capacity else None,
+        result['capacity'] = dict(volume_utilization=100*sum(valid.mapped('occupied_volume'))/capacity if capacity and snapshot_supported else None,
             complete=snapshot_supported and len(valid)==len(bins) and not unprofiled_stock,
             known_bins=len(valid) if snapshot_supported else None,total_bins=len(bins) if snapshot_supported else None,
             unprofiled_stock_locations=len(unprofiled_stock) if snapshot_supported else None)
