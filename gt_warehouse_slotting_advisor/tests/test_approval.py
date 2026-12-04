@@ -590,3 +590,27 @@ class TestApproval(SlottingFixture):
         self.assertEqual(rec.snapshot,original)
         revised=rec.env['gt.slotting.plan'].with_context(active_test=False)._generate(run,predecessor=rec.plan_id)
         self.assertEqual(revised.recommendation_ids.state,'blocked')
+
+    def test_execution_audit_failure_rolls_back_physical_stock(self):
+        rec,picking=self.transfer()
+        picking.action_confirm()
+        picking.action_assign()
+        picking.move_ids.picked=True
+        before=self.safety()['quants']
+        audit_model=type(self.env['gt.slotting.audit'])
+        emit=audit_model._emit
+        def fail_completion(audit,record,event,*args,**kwargs):
+            if event=='TRANSFER_COMPLETED':
+                raise ValidationError('Injected final execution audit storage failure')
+            return emit(audit,record,event,*args,**kwargs)
+        with patch.object(audit_model,'_emit',fail_completion):
+            self.rejects(picking.button_validate)
+        self.assertEqual(before,self.safety()['quants'])
+        self.assertEqual(picking.state,'assigned')
+        self.assertEqual(rec.workflow_state,'in_progress')
+        self.assertEqual(rec.commitment_id.state,'linked')
+        self.assertFalse(rec.audit_ids.filtered(lambda a:a.event_type in ('TRANSFER_COMPLETED','COMMITMENT_FULFILLED')))
+        picking.button_validate()
+        self.assertEqual(rec.workflow_state,'completed')
+        self.assertEqual(self.qty(self.bin),0)
+        self.assertEqual(self.qty(self.destination),199)
