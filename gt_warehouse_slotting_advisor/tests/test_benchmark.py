@@ -72,3 +72,20 @@ class TestBenchmark(SlottingFixture):
             setup_seconds=round(setup_seconds, 3), analysis_seconds=round(elapsed, 3), analysis_queries=queries,
             python=platform.python_version(), platform=platform.platform(),
             limitation='Single analyzed warehouse; full 10000/1000/100000 multi-company benchmark remains Phase 6')))
+        profiles = self.Location.search([('location_id', 'in', locations.ids)])
+        profiles.write({'mixing_policy': 'mixed'})
+        profiles.filtered(lambda p: locations.ids.index(p.location_id.id) % 2 == 0).write({'access_seconds': 35})
+        run.policy_id.with_user(self.users['manager']).write({'hourly_labor_cost': 1000,
+            'projection_working_days': 26, 'relocation_minutes': 0, 'additional_expense': 0})
+        before_count = self.cr.sql_log_count
+        start = time.monotonic()
+        action = run.action_generate_recommendations()
+        plan = self.env['gt.slotting.plan'].browse(action['res_id'])
+        self.assertEqual(plan.recommended_count, 500)
+        self.assertEqual(plan.blocked_count, 500)
+        _logger.info('PHASE3_BENCHMARK %s', json.dumps(dict(products=1000, configured_bins=100,
+            historical_move_lines=done_lines, sources=plan.evaluated_sources,
+            evaluated_candidates=plan.evaluated_candidates, recommended=plan.recommended_count,
+            blocked=plan.blocked_count, planning_seconds=time.monotonic()-start,
+            planning_queries=self.cr.sql_log_count-before_count,
+            limitation='1000/100/10000 measured; full 10000/1000/100000 remains untested')))

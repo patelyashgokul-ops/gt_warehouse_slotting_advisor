@@ -297,11 +297,15 @@ class Plan(models.Model):
 
     @api.model
     def _location_snapshot(self, p):
+        category = p.location_id.storage_category_id
         return dict(id=p.id, location_id=p.location_id.id, name=p.location_id.complete_name,
             rack_id=p.rack_id.id, accessibility=p.accessibility, access_seconds=p.access_seconds,
             length=p.length, width=p.width, height=p.height, volume=p.volume, max_weight=p.max_weight,
             category_ids=p.category_ids.ids, mixing_policy=p.mixing_policy,
-            storage_category_id=p.location_id.storage_category_id.id)
+            storage_category_id=category.id,
+            standard_storage=dict(max_weight=category.max_weight, allow_new_product=category.allow_new_product,
+                product_capacities=[dict(product_id=c.product_id.id, quantity=c.quantity) for c in category.product_capacity_ids],
+                package_capacities=[dict(package_type_id=c.package_type_id.id, quantity=c.quantity) for c in category.package_capacity_ids]) if category else None)
 
     @api.model
     def _product_snapshot(self, p):

@@ -52,7 +52,12 @@ def deduplicate(obligations):
     Phase 4 adapters must provide standard_keys for ALL represented move components.
     Ambiguous partial links fail closed instead of guessing residual quantities.
     """
-    standard = {o['key']: o for o in obligations if o['kind'] == 'pending'}
+    standard = {}
+    for o in obligations:
+        if o['kind'] == 'pending':
+            if o['key'] in standard and standard[o['key']] != o:
+                raise ValueError('Conflicting standard obligation identifier')
+            standard[o['key']] = o
     result = dict(standard)
     for o in obligations:
         if o['kind'] == 'pending':

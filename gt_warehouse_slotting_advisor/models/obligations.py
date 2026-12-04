@@ -20,13 +20,16 @@ class Obligations(models.AbstractModel):
         root = run.warehouse_id.view_location_id
         moves = self.env['stock.move'].search([
             ('company_id', '=', run.company_id.id), ('state', 'not in', ['done', 'cancel']),
-            ('location_dest_id', 'child_of', root.id)])
+            '|', ('location_dest_id', 'child_of', root.id),
+            ('move_line_ids.location_dest_id', 'child_of', root.id)])
         # Compare counts without elevating any record read: hidden inputs invalidate planning.
         self.env.flush_all()
         self.env.cr.execute('''SELECT count(*) FROM stock_move m JOIN stock_location l
             ON l.id=m.location_dest_id WHERE m.company_id=%s
-            AND m.state NOT IN ('done','cancel') AND l.parent_path LIKE %s''',
-            [run.company_id.id, root.parent_path + '%'])
+            AND m.state NOT IN ('done','cancel') AND (l.parent_path LIKE %s OR EXISTS
+            (SELECT 1 FROM stock_move_line ml JOIN stock_location dl ON dl.id=ml.location_dest_id
+             WHERE ml.move_id=m.id AND dl.parent_path LIKE %s))''',
+            [run.company_id.id, root.parent_path + '%', root.parent_path + '%'])
         if len(moves) != self.env.cr.fetchone()[0]:
             raise AccessError(_('Pending inventory access is incomplete.'))
         lines = self.env['stock.move.line'].search([('move_id', 'in', moves.ids)])
@@ -69,6 +72,7 @@ class Ledger:
         self.obligations = []
         self.unknown_bins = set()
         self.unknown_racks = set()
+        self.rack_source_coverage = {}
         for obligation in obligations:
             self.add(obligation)
 
@@ -108,11 +112,19 @@ class Ledger:
             for key, delta in [('remaining_weight', weight), ('remaining_volume', volume)]:
                 if m[key] is not None:
                     m[key] -= delta
-        for rid in self.rack_ids(dest) - self.rack_ids(source):
+        for rid in self.rack_ids(dest):
             r = self.live['racks'][rid]
-            r['occupied_weight'] += weight
+            increment = weight
+            if rid in self.rack_ids(source):
+                coverage_key = (product, source)
+                remaining = self.rack_source_coverage.setdefault(coverage_key,
+                    self.live['skus'].get(coverage_key, {}).get('physical', 0))
+                covered = min(remaining, qty)
+                self.rack_source_coverage[coverage_key] -= covered
+                increment = (qty - covered) * profile.effective_weight
+            r['occupied_weight'] += increment
             if r['measurements']['remaining_weight'] is not None:
-                r['measurements']['remaining_weight'] -= weight
+                r['measurements']['remaining_weight'] -= increment
 
     def reasons(self, destination):
         return ['UNKNOWN_INBOUND_CAPACITY'] if (destination in self.unknown_bins or
