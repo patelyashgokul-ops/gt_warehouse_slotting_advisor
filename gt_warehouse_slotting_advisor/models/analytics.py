@@ -321,7 +321,9 @@ class Run(models.Model):
         self.env['gt.slotting.product.summary']._store_rows(self, summary)
         self.env['gt.slotting.velocity.line']._store_rows(self, velocity)
         self._store_exceptions(issues)
-        super().write({'total_products': len(counts), 'total_events': len(events), 'quantities_by_uom': dict(uoms)})
+        totals = {key: {'quantity': qty, 'uom_name': self.env['uom.uom'].browse(int(key)).display_name}
+                  for key, qty in uoms.items()}
+        super().write({'total_products': len(counts), 'total_events': len(events), 'quantities_by_uom': totals})
 
     def _exception(self, code, product=None, location=None, severity='blocking', detail=None, rack=None):
         key = '%s:%s:%s:%s' % (code, product.id if product else 0, location.id if location else 0, rack.id if rack else 0)
