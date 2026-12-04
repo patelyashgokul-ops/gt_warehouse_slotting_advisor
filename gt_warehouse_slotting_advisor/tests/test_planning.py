@@ -566,7 +566,7 @@ class TestPlanning(SlottingFixture):
         rack = self.location(location_id=parent.id,profile_type='rack',max_weight=600)
         for dp in dest_profiles:
             dp.write({'destination_eligible':False,'rack_id':False})
-            dp.location_id.write({'location_id':parent.id})
+            self.env['stock.location'].browse(dp.location_id.id).write({'location_id':parent.id})
             dp.write({'destination_eligible':True,'rack_id':rack.id,'mixing_policy':'mixed'})
         run2 = self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(
             company_id=self.company.id,warehouse_id=self.warehouse.id,policy_id=run.policy_id.id,
