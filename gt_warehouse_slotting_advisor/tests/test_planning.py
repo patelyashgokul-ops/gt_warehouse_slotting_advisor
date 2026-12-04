@@ -116,17 +116,15 @@ class TestPlanning(SlottingFixture):
     def test_T302_T307_source_restrictions(self):
         run = self.setup_plan()
         q = self.env['stock.quant'].search([('product_id','=',self.product.id),('location_id','=',self.bin.id)])
+        previous = None
         for updates, code in [({'reserved_quantity':1},'SOURCE_RESERVED_STOCK'),
                               ({'quantity':-1,'reserved_quantity':0},'NEGATIVE_STOCK')]:
-            with self.subTest(code=code), self.cr.savepoint():
+            with self.subTest(code=code):
                 q.write(updates)
-                plan = self.env['gt.slotting.plan']._generate(run)
+                plan = run.env['gt.slotting.plan']._generate(run,predecessor=previous)
+                previous = plan
                 self.assertEqual(plan.recommendation_ids.state,'blocked')
                 self.assertIn(code,plan.recommendation_ids.snapshot['reasons'])
-                # Roll back the scenario so next subtest generates fresh initial inputs.
-                self.cr.execute('DELETE FROM gt_slotting_recommendation WHERE plan_id=%s',[plan.id])
-                self.cr.execute('DELETE FROM gt_slotting_plan WHERE id=%s',[plan.id])
-                self.env.invalidate_all()
 
     def test_T303_T306_unsupported_stock(self):
         for field, value, reason in [('tracking','lot','SOURCE_TRACKED_STOCK')]:
@@ -380,14 +378,19 @@ class TestPlanning(SlottingFixture):
 
     def test_T314_T315_destination_semantics(self):
         run = self.setup_plan(alternatives=1)
-        dp = self.Location.search([('location_id','=',self.destination.id)])
-        dp.write({'destination_eligible':False})
         child = self.env['stock.location'].create(dict(name='Sub-bin',usage='internal',
             location_id=self.destination.id,company_id=self.company.id))
         rec = self.generate(run).recommendation_ids
         self.assertEqual(rec.state,'blocked')
         self.assertFalse(rec.candidate_ids)
         self.assertNotIn(child,rec.candidate_ids.destination_id)
+
+    def test_T314_noninternal_destination(self):
+        run = self.setup_plan(alternatives=1)
+        self.destination.write({'usage':'customer'})
+        rec = self.generate(run).recommendation_ids
+        self.assertEqual(rec.state,'blocked')
+        self.assertFalse(rec.candidate_ids)
 
     def test_T319_dimension_fit_end_to_end(self):
         run = self.setup_plan(alternatives=1)
@@ -550,3 +553,72 @@ class TestPlanning(SlottingFixture):
         live = rec._revalidate_live()
         self.assertFalse(live['eligible'])
         self.assertIn('SOURCE_STOCK_CHANGED',live['reasons'])
+
+    def test_T339_sibling_bins_share_rack_limit(self):
+        run = self.setup_plan(alternatives=2)
+        second = self.env['product.product'].create({'name':'Shared rack competitor','is_storable':True})
+        self.physical_profile(product=second)
+        self.stock(product=second,qty=200)
+        self.pick(product=second,quantities=[1])
+        dest_profiles = self.Location.search([('profile_type','=','bin'),('location_id','!=',self.bin.id)])
+        parent = self.env['stock.location'].create(dict(name='Shared target rack',usage='view',
+            location_id=self.warehouse.lot_stock_id.id,company_id=self.company.id))
+        rack = self.location(location_id=parent.id,profile_type='rack',max_weight=600)
+        for dp in dest_profiles:
+            dp.write({'destination_eligible':False,'rack_id':False})
+            dp.location_id.write({'location_id':parent.id})
+            dp.write({'destination_eligible':True,'rack_id':rack.id,'mixing_policy':'mixed'})
+        run2 = self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(
+            company_id=self.company.id,warehouse_id=self.warehouse.id,policy_id=run.policy_id.id,
+            date_start=run.date_start,date_end=run.date_end,working_days=1,source_bin_ids=[Command.set(self.bin.ids)]))
+        self.execute(run2)
+        plan = self.generate(run2)
+        self.assertEqual(plan.recommended_count,1)
+        self.assertEqual(plan.blocked_count,1)
+        self.assertIn('INSUFFICIENT_RACK_LOAD',plan.recommendation_ids.filtered(lambda r:r.state=='blocked').snapshot['rejected'])
+
+    def test_T345_incoming_destination_cannot_be_outgoing_source(self):
+        run = self.setup_plan(alternatives=1)
+        self.stock(location=self.destination,qty=10)
+        self.pick(bins=[self.destination],quantities=[1])
+        run2 = self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(
+            company_id=self.company.id,warehouse_id=self.warehouse.id,policy_id=run.policy_id.id,
+            date_start=run.date_start,date_end=run.date_end,working_days=1,
+            source_bin_ids=[Command.set([self.bin.id,self.destination.id])]))
+        self.execute(run2)
+        plan = self.generate(run2)
+        blocked = plan.recommendation_ids.filtered(lambda r:r.source_id==self.destination)
+        self.assertEqual(blocked.state,'blocked')
+        self.assertIn('CONFLICTING_RELOCATION_CHAIN',blocked.snapshot['reasons'])
+        sources = set(o['source_id'] for o in plan.snapshot['simulated'])
+        targets = set(o['destination_id'] for o in plan.snapshot['simulated'])
+        self.assertFalse(sources & targets)
+
+    def test_pending_uom_conversion_and_picked_not_done(self):
+        run = self.setup_plan(alternatives=1)
+        dozen = self.env['uom.uom'].create(dict(name='Pending dozen',relative_uom_id=self.product.uom_id.id,relative_factor=12))
+        move = self.inbound(qty=10)
+        move.write({'uom_id':dozen.id})
+        self.env['stock.move.line'].create(dict(move_id=move.id,product_id=self.product.id,
+            uom_id=dozen.id,quantity=2,picked=True,location_id=move.location_id.id,
+            location_dest_id=self.destination.id,company_id=self.company.id))
+        obligations = self.env['gt.slotting.obligations']._collect(run)
+        self.assertEqual(sum(o['quantity'] for o in obligations),120)
+        self.assertEqual(sorted(o['quantity'] for o in obligations),[24,96])
+
+    def test_class_b_is_financially_eligible(self):
+        run = self.setup_plan(alternatives=1)
+        other = self.env['product.product'].create({'name':'Higher event count','is_storable':True})
+        self.physical_profile(product=other)
+        self.stock(product=other,qty=100)
+        for _ in range(10):
+            self.pick(product=other,quantities=[1])
+        self.Location.search([('location_id','=',self.destination.id)]).write({'mixing_policy':'mixed','max_weight':1000})
+        self.Location.search([('location_id','=',self.rack.id)]).write({'max_weight':2000})
+        run2 = self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(
+            company_id=self.company.id,warehouse_id=self.warehouse.id,policy_id=run.policy_id.id,
+            date_start=run.date_start,date_end=run.date_end,working_days=1,source_bin_ids=[Command.set(self.bin.ids)]))
+        self.execute(run2)
+        rec = self.generate(run2).recommendation_ids.filtered(lambda r:r.product_id==self.product)
+        self.assertEqual(rec.abc,'b')
+        self.assertEqual(rec.state,'recommended')
