@@ -498,6 +498,8 @@ class Recommendation(models.Model):
 
     def _revalidate_live(self, picking=None):
         """Private live check; workflow service acquires its fence before calling."""
+        # RPC search defaults must never select archived physical profiles.
+        self = self.with_context(active_test=True)
         self.ensure_one()
         self.check_access('read')
         run = self.plan_id.run_id

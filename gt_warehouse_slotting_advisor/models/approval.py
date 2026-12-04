@@ -105,7 +105,7 @@ class Commitment(models.Model):
     def _acquire(self, rec, evidence):
         rec._decision_authorize()
         cap = evidence['physical']
-        profiles = {p.location_id.id:p for p in self.env['gt.slotting.location.profile'].search([
+        profiles = {p.location_id.id:p for p in self.env['gt.slotting.location.profile'].with_context(active_test=True).search([
             ('company_id','=',rec.company_id.id),('location_id','in',[rec.source_id.id,rec.destination_id.id])])}
         source_rack = profiles[rec.source_id.id].rack_id
         destination_rack = profiles[rec.destination_id.id].rack_id
@@ -314,7 +314,7 @@ class RecommendationApproval(models.Model):
             from .stock_execution import stock_service
             with stock_service():
                 try:
-                    picking = self.env['stock.picking'].with_context({}).create(dict(
+                    picking = self.env['stock.picking'].with_context({}, allowed_company_ids=self.env.companies.ids).create(dict(
                         company_id=self.company_id.id, picking_type_id=picking_type.id,
                         location_id=self.source_id.id, location_dest_id=self.destination_id.id,
                         origin=self.name, slotting_recommendation_id=self.id,
