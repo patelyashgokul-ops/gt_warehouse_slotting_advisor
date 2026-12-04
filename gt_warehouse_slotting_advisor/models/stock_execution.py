@@ -6,6 +6,7 @@ and reserved quantities. Private ContextVars cannot be supplied by RPC context.
 from contextlib import contextmanager
 from contextvars import ContextVar
 import math
+import json
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
@@ -53,10 +54,22 @@ class StockFence(models.AbstractModel):
         # Sorted warehouse rows first. UPDATE both locks and detects a stale RR
         # snapshot: PostgreSQL 40001 must escape to Odoo's whole-request retry.
         # Repeated entry in the same transaction is safe. Never manually commit.
-        for warehouse_id in sorted(set(warehouse_ids)):
+        if not warehouse_ids:
+            return
+        # SET LOCAL is transaction/savepoint scoped in PostgreSQL. Unlike a
+        # Python flag, its marker rolls back together with the acquired row lock.
+        # This only avoids reentrant UPDATE hot chains; the actual concurrency
+        # protection is still the warehouse row update and PostgreSQL MVCC.
+        self.env.cr.execute("SELECT current_setting('gt_slotting.fenced_warehouses', true)")
+        held = set(json.loads(self.env.cr.fetchone()[0] or '[]'))
+        requested = set(warehouse_ids)
+        for warehouse_id in sorted(requested - held):
             self.env.cr.execute('''UPDATE stock_warehouse
                 SET slotting_lock_version=COALESCE(slotting_lock_version,0)+1
                 WHERE id=%s''', [warehouse_id])
+        if requested - held:
+            self.env.cr.execute("SELECT set_config('gt_slotting.fenced_warehouses', %s, true)",
+                [json.dumps(sorted(held | requested))])
 
     def _locations(self, location_ids):
         if not location_ids:

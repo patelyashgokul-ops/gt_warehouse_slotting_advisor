@@ -313,14 +313,18 @@ class RecommendationApproval(models.Model):
             # No elevation: the manager also needs standard Inventory create rights.
             from .stock_execution import stock_service
             with stock_service():
-                picking = self.env['stock.picking'].with_context({}).create(dict(
-                    company_id=self.company_id.id, picking_type_id=picking_type.id,
-                    location_id=self.source_id.id, location_dest_id=self.destination_id.id,
-                    origin=self.name, slotting_recommendation_id=self.id,
-                    slotting_commitment_id=self.commitment_id.id,
-                    move_ids=[(0, 0, dict(product_id=self.product_id.id, product_uom_qty=self.quantity,
-                        uom_id=self.product_id.uom_id.id, company_id=self.company_id.id,
-                        location_id=self.source_id.id, location_dest_id=self.destination_id.id))]))
+                try:
+                    picking = self.env['stock.picking'].with_context({}).create(dict(
+                        company_id=self.company_id.id, picking_type_id=picking_type.id,
+                        location_id=self.source_id.id, location_dest_id=self.destination_id.id,
+                        origin=self.name, slotting_recommendation_id=self.id,
+                        slotting_commitment_id=self.commitment_id.id,
+                        move_ids=[(0, 0, dict(product_id=self.product_id.id, product_uom_qty=self.quantity,
+                            uom_id=self.product_id.uom_id.id, company_id=self.company_id.id,
+                            location_id=self.source_id.id, location_dest_id=self.destination_id.id))]))
+                except Exception:
+                    _logger.warning('Advisor draft creation failed recommendation=%s', self.id, exc_info=True)
+                    raise
             if picking.state != 'draft':
                 raise ValidationError(_('The relocation transfer must remain draft.'))
             self.commitment_id._change(dict(picking_id=picking.id, state='linked'))

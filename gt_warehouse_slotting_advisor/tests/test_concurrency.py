@@ -196,13 +196,30 @@ class TestSlottingConcurrency(BaseCase):
         with self.registry.cursor() as first, self.registry.cursor() as second:
             first.execute('SELECT slotting_lock_version FROM stock_warehouse WHERE id=%s',[warehouse_id])
             initial=first.fetchone()[0]
-            first.execute('UPDATE stock_warehouse SET slotting_lock_version=slotting_lock_version+1 WHERE id=%s',[warehouse_id])
+            api.Environment(first,1,{})['gt.slotting.stock.fence']._lock([warehouse_id])
             first.rollback()
             second.execute('SET LOCAL lock_timeout=\'2s\'')
             api.Environment(second,1,{})['gt.slotting.stock.fence']._lock([warehouse_id])
             second.execute('SELECT slotting_lock_version FROM stock_warehouse WHERE id=%s',[warehouse_id])
             self.assertEqual(second.fetchone()[0],initial+1)
             second.rollback()
+        with self.registry.cursor() as first, self.registry.cursor() as second:
+            env=api.Environment(first,1,{})
+            first.execute('SELECT slotting_lock_version FROM stock_warehouse WHERE id=%s',[warehouse_id])
+            initial=first.fetchone()[0]
+            with first.savepoint() as savepoint:
+                env['gt.slotting.stock.fence']._lock([warehouse_id])
+                env['gt.slotting.stock.fence']._lock([warehouse_id])
+                first.execute('SELECT slotting_lock_version FROM stock_warehouse WHERE id=%s',[warehouse_id])
+                self.assertEqual(first.fetchone()[0],initial+1)
+                savepoint.rollback()
+            second.execute("SET LOCAL lock_timeout='2s'")
+            api.Environment(second,1,{})['gt.slotting.stock.fence']._lock([warehouse_id])
+            second.rollback()
+            env['gt.slotting.stock.fence']._lock([warehouse_id])
+            first.execute('SELECT slotting_lock_version FROM stock_warehouse WHERE id=%s',[warehouse_id])
+            self.assertEqual(first.fetchone()[0],initial+1)
+            first.rollback()
 
 
 for _name in list(vars(TestSlottingConcurrency)):

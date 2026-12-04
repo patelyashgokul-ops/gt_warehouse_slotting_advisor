@@ -481,6 +481,9 @@ class TestApproval(SlottingFixture):
         self.assertEqual(rec.actual_quantity,100)
         self.assertEqual(rec.commitment_id.state,'fulfilled')
         self.assertEqual(rec.snapshot,original)
+        full_audit=rec.env['gt.slotting.audit'].search([('run_id','=',run.id)])
+        self.assertTrue({'ANALYSIS_GENERATED','PLAN_GENERATED','RECOMMENDATION_GENERATED',
+            'RECOMMENDATION_APPROVED','TRANSFER_CREATED','TRANSFER_COMPLETED'} <= set(full_audit.mapped('event_type')))
         self.rejects(lambda:rec.action_cancel('Cannot erase a completed relocation'))
         self.rejects(lambda:self.env['stock.move.line'].with_context(default_move_id=picking.move_ids.id,
             default_picking_id=picking.id).create(dict(product_id=self.product.id,uom_id=self.product.uom_id.id,
@@ -488,7 +491,7 @@ class TestApproval(SlottingFixture):
         _logger.info('PHASE4_USB100 %s',json.dumps(dict(product='USB Cable',source=rec.source_id.complete_name,
             destination=rec.destination_id.complete_name,quantity=100,source_before=before[0],destination_before=before[1],
             source_after=self.qty(self.bin),destination_after=self.qty(self.destination),transfer=picking.id,
-            state=picking.state,commitment=rec.commitment_id.state,events=rec.audit_ids.mapped('event_type'))))
+            state=picking.state,commitment=rec.commitment_id.state,events=full_audit.mapped('event_type'))))
 
     def test_P4_T084_T127_actual_import_and_rpc(self):
         rec,picking=self.transfer()
