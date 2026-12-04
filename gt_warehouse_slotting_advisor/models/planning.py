@@ -4,6 +4,7 @@ import time
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
+from odoo.fields import Domain
 
 from .analytics import ABC
 from .planning_math import VERSION, financial, rank_key
@@ -73,7 +74,18 @@ class Plan(models.Model):
     evaluated_sources = fields.Integer()
     evaluated_candidates = fields.Integer()
     data_quality = fields.Text()
+    is_latest = fields.Boolean(compute='_compute_latest', search='_search_latest', string='Latest revision')
     _revision_unique = models.Constraint('UNIQUE(run_id, revision)', 'This analysis revision already exists.')
+
+    def _compute_latest(self):
+        latest = dict(self._read_group([('run_id','in',self.run_id.ids)], ['run_id'], ['revision:max']))
+        for plan in self:
+            plan.is_latest = latest.get(plan.run_id) == plan.revision
+
+    @api.model
+    def _search_latest(self, operator, value):
+        latest = self._read_group([], ['run_id'], ['id:max'])
+        return Domain('id', 'in', [row[1] for row in latest]) if (operator == 'in' and True in value) or (operator == '=' and value) else Domain('id','not in',[row[1] for row in latest])
 
     def action_revision(self):
         self.ensure_one()
@@ -125,6 +137,15 @@ class Plan(models.Model):
         destinations = sorted([p for p in profiles if p.profile_type == 'bin' and p.destination_eligible
             and p.readiness == 'ready' and p.location_id.id in leaves and p.location_id.active
             and p.location_id.usage == 'internal'], key=lambda p: p.location_id.id)
+        standard_bins = self.env['stock.location'].browse([p.location_id.id for p in destinations
+            if p.location_id.storage_category_id])
+        native_weights = standard_bins.with_context(exclude_sml_ids=set())._get_weight()
+        native_inputs = {loc.id: dict(forecast_weight=native_weights[loc]['forecast_weight'], incoming_products=set())
+                         for loc in standard_bins}
+        if standard_bins:
+            for line in self.env['stock.move.line'].search([('location_dest_id','in',standard_bins.ids),
+                    ('state','not in',['done','cancel'])]):
+                native_inputs[line.location_dest_id.id]['incoming_products'].add(line.product_id.id)
         history = {(h.product_id.id, h.location_id.id): h for h in run.velocity_ids}
         historical_stock = {o.location_id.id: (o.measurements or {}).get('stock_quantities', {}) for o in run.occupancy_ids}
         ledger = Ledger(live, pp, locmap, obligations)
@@ -174,7 +195,7 @@ class Plan(models.Model):
                         rejected.update(unknown)
                         continue
                     result = measurement._validate_placement(run, ledger.live, pp, product_id,
-                        sku['executable'], source_id, dest, leaf_ids=leaves)
+                        sku['executable'], source_id, dest, leaf_ids=leaves, native_inputs=native_inputs)
                     if not result['eligible']:
                         rejected.update(result['reasons'])
                         if any(pp[product_id][d] > dp[d] for d in ('length', 'width', 'height')):
@@ -266,7 +287,7 @@ class Plan(models.Model):
             if key in seen or o['source_id'] in targets or o['destination_id'] in sources or replay.reasons(o['destination_id']):
                 raise ValidationError(_('The final selected plan contains conflicting stock allocations.'))
             result = measurement._validate_placement(run, replay.live, pp, o['product_id'], o['quantity'],
-                o['source_id'], o['destination_id'], leaf_ids=leaves)
+                o['source_id'], o['destination_id'], leaf_ids=leaves, native_inputs=native_inputs)
             h = history[key]
             f = financial(h.picks_per_day, lp[o['source_id']].access_seconds,
                           lp[o['destination_id']].access_seconds, policy)
@@ -337,6 +358,7 @@ class Plan(models.Model):
                     capacity_margin=c['margin']))
         if candidate_values:
             self.env['gt.slotting.candidate']._insert(run, candidate_values)
+        self.search([('run_id','=',run.id)]).invalidate_recordset(['is_latest'])
         return plan
 
     @api.model

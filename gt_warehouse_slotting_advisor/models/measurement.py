@@ -274,7 +274,7 @@ class Measurement(models.AbstractModel):
         profile_map = {p.product_id.id: p for p in profiles}
         return [self._validate_placement(run, live, profile_map, **proposal) for proposal in proposals]
 
-    def _validate_placement(self, run, live, profile_map, product_id, quantity, source_id, destination_id, obligations=None, leaf_ids=None):
+    def _validate_placement(self, run, live, profile_map, product_id, quantity, source_id, destination_id, obligations=None, leaf_ids=None, native_inputs=None):
         product = self.env['product.product'].with_context(active_test=False).browse(product_id)
         product.check_access('read')
         # Browse each explicitly, including identical-source requests.
@@ -364,9 +364,18 @@ class Measurement(models.AbstractModel):
             # Supported native API also applies live standard inbound/forecast restrictions.
             # Native exclusion context is for trusted transfer internals, not public
             # capacity planning. A caller must not hide inbound obligations with it.
-            if not destination.with_context(exclude_sml_ids=set())._check_can_be_used(
-                    product, quantity=quantity, location_qty=occupied.get(product_id, 0)):
-                reasons.add('STORAGE_CATEGORY_RESTRICTION')
+            if native_inputs is None:
+                if not destination.with_context(exclude_sml_ids=set())._check_can_be_used(
+                        product, quantity=quantity, location_qty=occupied.get(product_id, 0)):
+                    reasons.add('STORAGE_CATEGORY_RESTRICTION')
+            else:
+                # Batched equivalent of the verified native loose-product branch. The
+                # conservative measured checks below also forbid native outbound credits.
+                native = native_inputs[destination_id]
+                if category.max_weight < native['forecast_weight'] + product.weight * quantity:
+                    reasons.add('STORAGE_CATEGORY_RESTRICTION')
+                if category.allow_new_product == 'same' and native['incoming_products'] - {product_id}:
+                    reasons.add('STORAGE_CATEGORY_RESTRICTION')
             cat_weight = self.env['product.template']._get_weight_uom_id_from_ir_config_parameter()._compute_quantity(category.max_weight, self.env.ref('uom.product_uom_kgm'), round=False)
             if weight is None or b['occupied_weight'] + weight + extra_weight > cat_weight + 1e-9:
                 reasons.add('STORAGE_CATEGORY_RESTRICTION')

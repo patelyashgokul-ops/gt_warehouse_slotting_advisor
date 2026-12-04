@@ -296,7 +296,10 @@ class TestPlanning(SlottingFixture):
         self.assertEqual(revised.revision,2)
         self.assertEqual(revised.predecessor_id,plan)
         self.assertEqual(revised.recommendation_ids.destination_id,alternative.destination_id)
-        self.assertEqual(plan.read()[0],old)
+        current = plan.read()[0]
+        old.pop('is_latest',None)
+        current.pop('is_latest',None)
+        self.assertEqual(current,old)
         self.assertEqual(plan.recommendation_ids.snapshot,old_rec)
         self.assertEqual(revised.snapshot['policy']['hourly_labor_cost'],20)
         for model in [plan,plan.recommendation_ids,alternative]:
