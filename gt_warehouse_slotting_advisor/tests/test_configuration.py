@@ -93,6 +93,43 @@ class SlottingFixture(TransactionCase):
 @tagged('post_install', '-at_install', 'slotting_phase1')
 class TestConfiguration(SlottingFixture):
 
+    def test_P6_product_profiles_require_warehouse_authorization(self):
+        own = self.profile()
+        foreign = self.env['gt.slotting.product.profile'].create({
+            'company_id': self.other_company.id, 'product_id': self.product_b.id})
+        groups = [self.env.ref('base.group_user').id,
+                  self.env.ref('stock.group_stock_user').id,
+                  self.env.ref('base.group_allow_export').id]
+        viewer = self.env['res.users'].create(dict(name='P6 unassigned Viewer',
+            login='p6_unassigned_profile_viewer', company_id=self.company.id,
+            company_ids=[(6, 0, [self.company.id, self.other_company.id])],
+            slotting_warehouse_ids=[(6, 0, [])], group_ids=[(6, 0, groups + [
+                self.env.ref('gt_warehouse_slotting_advisor.group_viewer').id])]))
+        model = self.env['gt.slotting.product.profile'].with_user(viewer).with_context(
+            allowed_company_ids=[self.company.id, self.other_company.id])
+        self.assertEqual(model.search_count([]), 0)
+        self.assertFalse(model._read_group([], ['company_id'], ['__count']))
+        for record in (own, foreign):
+            with self.assertRaises(AccessError), self.cr.savepoint():
+                record.with_env(model.env).read(['product_id', 'weight'])
+            with self.assertRaises(AccessError), self.cr.savepoint():
+                record.with_env(model.env).export_data(['product_id', 'weight'])
+        viewer.write({'slotting_warehouse_ids': [(6, 0, [self.warehouse.id])]})
+        self.assertEqual(model.search([('id', '=', own.id)]), own.with_env(model.env))
+        self.assertFalse(model.search([('id', '=', foreign.id)]))
+        viewer.write({'slotting_warehouse_ids': [(6, 0, [])]})
+        self.assertEqual(model.search_count([]), 0)  # revocation invalidates cached rule domains
+        manager = self.env['res.users'].create(dict(name='P6 unassigned Manager',
+            login='p6_unassigned_profile_manager', company_id=self.company.id,
+            company_ids=[(6, 0, [self.company.id])], slotting_warehouse_ids=[(6, 0, [])],
+            group_ids=[(6, 0, groups + [self.env.ref('gt_warehouse_slotting_advisor.group_manager').id])]))
+        new_product = self.env['product.product'].create({'name': 'P6 profile authorization product'})
+        with self.assertRaises(AccessError), self.cr.savepoint():
+            self.env['gt.slotting.product.profile'].with_user(manager).create({
+                'company_id': self.company.id, 'product_id': new_product.id})
+        with self.assertRaises(AccessError), self.cr.savepoint():
+            own.with_user(manager).write({'measurement_source': 'Unauthorized change'})
+
     def test_T02_T06_T07_T26_policy(self):
 
         p = self.policy()
