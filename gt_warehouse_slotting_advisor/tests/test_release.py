@@ -1,6 +1,8 @@
 """Opt-in final release scale benchmark, using genuine standard stock execution."""
 import json
 import logging
+import os
+from pathlib import Path
 import platform
 import time
 from odoo.tests import tagged
@@ -20,9 +22,34 @@ class TestReleaseBenchmark(SlottingFixture):
         start = time.monotonic()
         customer = self.env.ref('stock.stock_location_customers')
         supplier = self.env.ref('stock.stock_location_suppliers')
-        datasets = []
-        for company, warehouse, count, bins in [(self.company, self.warehouse, 8000, 800),
-                (self.other_company, self.warehouse_b, 2000, 200)]:
+        fixture_path = os.environ.get('SLOTTING_RELEASE_FIXTURE_JSON')
+        fixture = json.loads(Path(fixture_path).read_text()) if fixture_path else None
+        if fixture:
+            self.assertTrue(self.cr.dbname.startswith('gt_slotting_p6_'))
+            self.assertEqual(fixture['database'], self.cr.dbname)
+            self.assertTrue(fixture['complete'])
+            self.company = self.env['res.company'].browse(fixture['datasets'][0]['company'])
+            self.env = self.env(context=dict(self.env.context, allowed_company_ids=[self.company.id]))
+            self.warehouse = self.env['stock.warehouse'].browse(fixture['datasets'][0]['warehouse'])
+            self.users = {role: self.env['res.users'].browse(uid) for role, uid in fixture['users'].items()}
+            self.Policy = self.env['gt.slotting.policy'].with_user(self.users['manager'])
+            self.bin = self.env['stock.location'].browse(fixture['datasets'][0]['locations'][0])
+            self.destination = self.env['stock.location'].browse(fixture['datasets'][0]['locations'][50])
+            historical = self.env['stock.move.line'].search_count([
+                ('picking_id', 'in', fixture['historical_pickings']), ('state', '=', 'done')])
+            self.assertEqual(historical, 100000)
+            datasets = [(self.env['res.company'].browse(d['company']),
+                self.env['stock.warehouse'].browse(d['warehouse']),
+                self.env['product.product'].browse(d['products']),
+                self.env['stock.location'].browse(d['locations'])) for d in fixture['datasets']]
+            self.assertEqual(sum(len(d[2]) for d in datasets), 10000)
+            self.assertEqual(sum(len(d[3]) for d in datasets), 1000)
+            _logger.info('P6_PERSISTED_NATIVE_FIXTURE %s', json.dumps(dict(
+                database=self.cr.dbname, historical_lines=historical, fixture=fixture_path)))
+        else:
+            datasets = []
+        for company, warehouse, count, bins in ([] if fixture else [(self.company, self.warehouse, 8000, 800),
+                (self.other_company, self.warehouse_b, 2000, 200)]):
             local = self.env(context={'allowed_company_ids': [company.id]})
             rack_location = local['stock.location'].create(dict(name='Release benchmark rack', usage='view',
                 company_id=company.id, location_id=warehouse.lot_stock_id.id))
@@ -92,12 +119,12 @@ class TestReleaseBenchmark(SlottingFixture):
         self.assertEqual(next(k['value'] for k in result['kpis'] if k['key']=='products'),8000)
         report=self.env.ref('gt_warehouse_slotting_advisor.action_warehouse_summary')
         if report:
-            measure('report_seconds',lambda:report._render_qweb_html(report.report_name,[run.id]))
+            measure('report_seconds',lambda:report.with_user(self.users['viewer'])._render_qweb_html(report.report_name,[run.id]))
         rec=plan.recommendation_ids.filtered(lambda r:r.state=='recommended')[:1].with_user(self.users['manager'])
         measure('approval_seconds',rec.action_approve)
         measure('draft_transfer_seconds',rec.action_create_transfer)
         picking=rec.picking_id; picking.action_confirm(); picking.action_assign(); picking.move_ids.picked=True
-        measure('execution_guard_seconds',picking._slotting_guard)
+        measure('execution_guard_seconds',lambda:picking._slotting_guard(final=True))
         measure('stock_execution_seconds',picking.button_validate)
         self.assertEqual(rec.workflow_state,'completed'); self.assertEqual(rec.actual_quantity,10)
         _logger.info('P6_FULL_BENCHMARK %s',json.dumps(dict(products=10000,configured_bins=1000,
