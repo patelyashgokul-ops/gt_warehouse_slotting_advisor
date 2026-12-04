@@ -162,8 +162,8 @@ class SchedulePolicy(models.Model):
         if not job:
             # Narrow append-only bookkeeping. No business records or stock are elevated.
             job = model._record(dict(policy_id=self.id,company_id=self.company_id.id,warehouse_id=self.warehouse_id.id,
-                occurrence=due,execution_type='analysis',state='running',attempted_at=now,skipped_occurrences=skipped))
-        job._update(dict(state='running',attempted_at=now,failure_summary=False))
+                occurrence=due,execution_type='analysis',state='running',attempted_at=fields.Datetime.now(),skipped_occurrences=skipped))
+        job._update(dict(state='running',attempted_at=fields.Datetime.now(),failure_summary=False))
         try:
             with self.env.cr.savepoint():
                 scoped = self._execution_environment()
