@@ -6,15 +6,39 @@ import json
 import logging
 import time
 import faulthandler
+import functools
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 from psycopg2.errors import DeadlockDetected, SerializationFailure
 from odoo import api
 from odoo.exceptions import ValidationError
 from odoo.tests import TransactionCase, tagged
+from odoo.tools import config
 
 from .concurrency_fixture import build_case
 
 _logger=logging.getLogger(__name__)
+
+
+def independent_process(method):
+    @functools.wraps(method)
+    def wrapped(self):
+        if os.environ.get('SLOTTING_CONCURRENCY_CHILD') == '1':
+            return method(self)
+        # Registry startup owns its process-wide RLock until post-install tests
+        # finish. A separate fully initialized Odoo process provides real request
+        # concurrency without releasing/patching that production registry lock.
+        script=Path(__file__).with_name('run_concurrency.py')
+        result=subprocess.run([sys.executable,str(script),config.rcfile,self.cr.dbname,method.__name__],
+            capture_output=True,text=True,timeout=110)
+        evidence=Path('.test/warehouse_slotting_advisor/phase_04')/(method.__name__+'.log')
+        evidence.parent.mkdir(parents=True,exist_ok=True)
+        evidence.write_text(result.stdout+'\n'+result.stderr,encoding='utf-8')
+        self.assertEqual(result.returncode,0,result.stdout[-3000:]+result.stderr[-6000:])
+    return wrapped
 
 
 @tagged('post_install','-at_install','slotting_concurrency')
@@ -167,3 +191,8 @@ class TestSlottingConcurrency(TransactionCase):
             second.execute('SELECT slotting_lock_version FROM stock_warehouse WHERE id=%s',[warehouse.id])
             self.assertEqual(second.fetchone()[0],initial+1)
             second.rollback()
+
+
+for _name in list(vars(TestSlottingConcurrency)):
+    if _name.startswith('test_P4_'):
+        setattr(TestSlottingConcurrency,_name,independent_process(getattr(TestSlottingConcurrency,_name)))
