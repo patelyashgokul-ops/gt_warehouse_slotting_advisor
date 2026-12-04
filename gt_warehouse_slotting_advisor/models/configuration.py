@@ -218,7 +218,12 @@ class SlottingUserScope(models.Model):
     def write(self, vals):
         if 'slotting_warehouse_ids' in vals and not self.env.su and not self.env.user.has_group('base.group_system'):
             raise AccessError(_('Only administrators may assign warehouse scope.'))
-        return super().write(vals)
+        result = super().write(vals)
+        if 'slotting_warehouse_ids' in vals:
+            # Odoo 20 caches evaluated access domains within the transaction.
+            # Revocation must invalidate a domain evaluated before the scope change.
+            self.env['ir.access']._clear_caches()
+        return result
 
     @api.model_create_multi
     def create(self, vals_list):

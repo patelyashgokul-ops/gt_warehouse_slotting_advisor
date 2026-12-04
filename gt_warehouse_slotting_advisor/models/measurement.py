@@ -85,7 +85,7 @@ class Measurement(models.AbstractModel):
             if quant.reserved_quantity < 0 or quant.reserved_quantity > positive:
                 reasons.add('UNSUPPORTED_STOCK_CONFIGURATION')
                 b['complete'] = b['weight_complete'] = False
-            if product.tracking != 'none' or quant.lot_id:
+            if product.tracking or quant.lot_id:
                 reasons.add('TRACKED_STOCK_PRESENT')
             if quant.owner_id:
                 reasons.add('THIRD_PARTY_OWNED_STOCK')

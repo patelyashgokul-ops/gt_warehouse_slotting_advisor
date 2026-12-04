@@ -6,6 +6,7 @@ import time
 from odoo import fields
 from odoo.tests import TransactionCase, tagged
 from odoo.exceptions import AccessError, ValidationError
+from odoo.tools import mute_logger
 
 from .test_configuration import SlottingFixture
 from ..models.calculations import classify, capacity
@@ -50,7 +51,7 @@ class TestAnalytics(SlottingFixture):
         return self.env['stock.quant']._update_available_quantity(product or self.product, location or self.bin, qty, **kw)
 
     def pick(self, product=None, bins=None, quantities=None, state='done', operation=None,
-             destination=None, date='2026-11-15 12:00:00', uom=None):
+             destination=None, date='2026-11-15 12:00:00', uom=None, lots=None):
         product = product or self.product
         bins = bins or [self.bin]
         quantities = quantities or [5] * len(bins)
@@ -75,7 +76,8 @@ class TestAnalytics(SlottingFixture):
         self.env['stock.move.line'].create([dict(move_id=move.id, picking_id=picking.id,
             product_id=product.id, uom_id=(uom or product.uom_id).id,
             location_id=loc.id, location_dest_id=destination.id, quantity=qty, picked=True,
-            company_id=self.company.id) for loc, qty in zip(bins, quantities)])
+            lot_id=lots[i].id if lots else False,
+            company_id=self.company.id) for i, (loc, qty) in enumerate(zip(bins, quantities))])
         picking.button_validate()
         self.assertEqual(picking.state, 'done')
         picking.write({'date_done': date})
@@ -265,6 +267,7 @@ class TestAnalytics(SlottingFixture):
         standard = self.env['stock.storage.category'].create({'name': 'Standard zero-load restriction', 'max_weight': 0})
         self.destination.storage_category_id = standard
         self.assertIn('STORAGE_CATEGORY_RESTRICTION', check()['reasons'])
+        self.stock(product=other, location=self.destination, qty=-1)
         self.destination.active = False
         self.assertIn('INVALID_LOCATION_PROFILE', check()['reasons'])
         self.assertIn('INVALID_LOCATION_PROFILE', check(self.bin)['reasons'])
@@ -294,6 +297,7 @@ class TestAnalytics(SlottingFixture):
         self.rejects(lambda: run.with_user(self.users['planner']).export_data(['name']))
         self.rejects(lambda: run.with_user(self.users['planner']).action_run())
 
+    @mute_logger('odoo.addons.gt_warehouse_slotting_advisor.models.analytics')
     def test_T286_failure_rolls_back_partial_snapshots(self):
         run = self.request()
         model = type(self.env['gt.slotting.measurement'])
@@ -314,3 +318,142 @@ class TestAnalytics(SlottingFixture):
         self.assertEqual(run.total_events, 0)
         self.assertEqual(run.total_products, 0)
         self.assertFalse(run.summary_ids)
+
+    def test_T205_T207_returns_adjustments_and_scrap(self):
+        run = self.request()
+        self.stock(qty=100)
+        delivery = self.pick(quantities=[5])
+        customer_return = delivery._create_return()
+        customer_return.move_ids.product_uom_qty = 5
+        customer_return.action_confirm()
+        customer_return.action_assign()
+        customer_return.move_ids.quantity = 5
+        customer_return.move_ids.picked = True
+        customer_return.button_validate()
+        self.assertEqual(customer_return.state, 'done')
+        customer_return.date_done = '2026-11-16 12:00:00'
+        vendor = self.env.ref('stock.stock_location_suppliers')
+        receipt = self.pick(bins=[vendor], destination=self.bin, operation=self.warehouse.in_type_id)
+        vendor_return = receipt._create_return()
+        vendor_return.move_ids.product_uom_qty = 5
+        vendor_return.action_confirm()
+        vendor_return.action_assign()
+        vendor_return.move_ids.quantity = 5
+        vendor_return.move_ids.picked = True
+        vendor_return.button_validate()
+        vendor_return.date_done = '2026-11-17 12:00:00'
+        quant = self.env['stock.quant'].search([('product_id', '=', self.product.id), ('location_id', '=', self.bin.id)])
+        quant.with_context(inventory_mode=True).write({'inventory_quantity': 150})
+        quant.action_apply_inventory()
+        scrap = self.env['stock.scrap'].create({'product_id': self.product.id, 'scrap_qty': 1, 'location_id': self.bin.id})
+        scrap.action_validate()
+        self.execute(run)
+        self.assertEqual(run.total_events, 1)
+        self.assertEqual(run.summary_ids.quantity, 5)
+
+    def test_T210_T239_T264_lot_serial_physical_stock(self):
+        run = self.request()
+        self.product.tracking = 'lot'
+        lots = self.env['stock.lot'].create([{'name': n, 'product_id': self.product.id, 'company_id': self.company.id} for n in ('P2-L1', 'P2-L2')])
+        self.physical_profile()
+        self.storage()
+        for lot in lots:
+            self.stock(qty=10, lot_id=lot)
+        self.pick(bins=[self.bin, self.bin], quantities=[3, 2], lots=lots)
+        serial = self.env['product.product'].create({'name': 'Serial item', 'is_storable': True, 'tracking': 'serial'})
+        sn = self.env['stock.lot'].create({'name': 'P2-S1', 'product_id': serial.id, 'company_id': self.company.id})
+        self.physical_profile(product=serial)
+        self.stock(product=serial, qty=1, lot_id=sn)
+        self.execute(run)
+        self.assertEqual(run.summary_ids.filtered(lambda r: r.product_id == self.product).events, 1)
+        self.assertEqual(run.summary_ids.filtered(lambda r: r.product_id == self.product).quantity, 5)
+        row = run.occupancy_ids.filtered(lambda r: r.location_id == self.bin)
+        self.assertEqual(row.occupied_weight, 32)
+        for product in (self.product, serial):
+            sku = self.env['gt.slotting.measurement'].source_eligibility(run.id, product.id, self.bin.id)
+            self.assertIn('TRACKED_STOCK_PRESENT', sku['reasons'])
+            self.assertEqual(sku['executable'], 0)
+
+    def test_T241_T243_nested_packages_measured_once(self):
+        run = self.request()
+        self.physical_profile()
+        self.storage()
+        pt = self.env['stock.package.type'].create(dict(name='Measured outer container', packaging_length=1000, width=1000, height=1000))
+        outer = self.env['stock.package'].create({'package_type_id': pt.id, 'shipping_weight': 30})
+        inner = self.env['stock.package'].create({'parent_package_id': outer.id, 'package_type_id': pt.id, 'shipping_weight': 20})
+        self.stock(qty=5, package_id=inner)
+        self.stock(qty=5, package_id=outer)
+        self.execute(run)
+        row = run.occupancy_ids.filtered(lambda r: r.location_id == self.bin)
+        self.assertTrue(row.complete, row.measurements)
+        self.assertAlmostEqual(row.occupied_weight, 30)
+        self.assertAlmostEqual(row.occupied_volume, 1)
+
+    def test_T254_T258_unprofiled_descendants_and_overload(self):
+        run = self.request()
+        self.physical_profile()
+        self.storage(limit=100)
+        child = self.env['stock.location'].create(dict(name='Unprofiled physical location', usage='internal', location_id=self.rack.id, company_id=self.company.id))
+        self.stock(qty=10)
+        self.stock(location=child, qty=50)
+        self.execute(run)
+        self.assertEqual(run.rack_ids.occupied_weight, 120)
+        self.assertEqual(run.rack_ids.readiness, 'over')
+        self.assertEqual(run.rack_ids.measurements['remaining_weight'], -20)
+        self.assertTrue(run.exception_ids.filtered(lambda r: r.code == 'RACK_OVER_CAPACITY'))
+
+    def test_T281_T282_T284_cross_company_backend_access(self):
+        run = self.request()
+        self.execute(run)
+        manager = self.users['manager']
+        manager.write({'company_ids': [(4, self.other_company.id)], 'slotting_warehouse_ids': [(4, self.warehouse_b.id)]})
+        policy = self.env['gt.slotting.policy'].with_company(self.other_company).create(dict(
+            name='Company B policy', company_id=self.other_company.id, warehouse_id=self.warehouse_b.id,
+            picking_type_ids=[(6, 0, [self.warehouse_b.out_type_id.id])], manager_id=manager.id))
+        foreign = self.env['gt.slotting.run'].with_company(self.other_company).create(dict(
+            company_id=self.other_company.id, warehouse_id=self.warehouse_b.id, policy_id=policy.id,
+            date_start='2026-11-01', date_end='2026-11-30', working_days=20,
+            source_bin_ids=[(6, 0, [self.warehouse_b.lot_stock_id.id])]))
+        foreign.action_run()
+        self.assertEqual(foreign.state, 'completed')
+        planner = self.env['gt.slotting.run'].with_user(self.users['planner'])
+        self.assertFalse(planner.search([('id', '=', foreign.id)]))
+        self.assertFalse(planner._read_group([('id', '=', foreign.id)], ['warehouse_id'], ['__count']))
+        self.rejects(lambda: foreign.with_user(self.users['planner']).export_data(['name']))
+        for model in ('gt.slotting.occupancy.line', 'gt.slotting.exception', 'gt.slotting.rack.line', 'gt.slotting.velocity.line', 'gt.slotting.product.summary'):
+            scoped = self.env[model].with_user(self.users['planner'])
+            self.assertFalse(scoped.search([('run_id', '=', foreign.id)]))
+            self.assertFalse(scoped._read_group([('run_id', '=', foreign.id)], ['company_id'], ['__count']))
+        self.rejects(lambda: planner.create(dict(company_id=self.other_company.id, warehouse_id=self.warehouse_b.id,
+            policy_id=policy.id, date_start='2026-11-01', date_end='2026-11-30', working_days=20,
+            source_bin_ids=[(6, 0, [self.warehouse_b.lot_stock_id.id])])))
+
+    def test_T287_T289_correction_requires_new_run_and_dedup(self):
+        run = self.request()
+        pp = self.profile(length=1, width=1, height=1, volume=0.01)
+        self.storage()
+        self.stock(qty=10)
+        self.execute(run)
+        old = run.occupancy_ids.filtered(lambda r: r.location_id == self.bin)
+        self.assertFalse(old.complete)
+        codes = run.exception_ids.mapped('scope_key')
+        self.assertEqual(len(codes), len(set(codes)))
+        pp.write(dict(weight=2, measurement_source='Measured', reviewed_date='2026-11-01', storage_requirement='ordinary', storage_eligible=True))
+        new = self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(
+            company_id=self.company.id, warehouse_id=self.warehouse.id, policy_id=run.policy_id.id,
+            date_start=run.date_start, date_end=run.date_end, working_days=20,
+            source_bin_ids=[(6, 0, run.source_bin_ids.ids)]))
+        self.execute(new)
+        self.assertTrue(new.occupancy_ids.filtered(lambda r: r.location_id == self.bin).complete)
+        self.assertFalse(old.complete)
+
+    def test_context_defaults_cannot_forge_outputs(self):
+        run = self.request()
+        new = self.env['gt.slotting.run'].with_user(self.users['planner']).with_context(
+            default_state='completed', default_total_events=900, default_requested_by=self.users['manager'].id).create(dict(
+                company_id=self.company.id, warehouse_id=self.warehouse.id, policy_id=run.policy_id.id,
+                date_start=run.date_start, date_end=run.date_end, working_days=20,
+                source_bin_ids=[(6, 0, run.source_bin_ids.ids)]))
+        self.assertEqual(new.state, 'draft')
+        self.assertEqual(new.total_events, 0)
+        self.assertEqual(new.requested_by, self.users['planner'])
