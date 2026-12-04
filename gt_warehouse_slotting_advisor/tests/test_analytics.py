@@ -533,6 +533,15 @@ class TestAnalytics(SlottingFixture):
         self.assertEqual(new.state, 'draft')
         self.assertEqual(new.total_events, 0)
         self.assertEqual(new.requested_by, self.users['planner'])
+        self.physical_profile()
+        self.storage()
+        self.stock(qty=10)
+        self.physical_profile(active=False, weight=0.01)
+        caller = self.env['gt.slotting.measurement'].with_user(self.users['planner']).with_context(active_test=False)
+        live = caller.live_occupancy(run.id)
+        self.assertEqual(live['bins'][self.bin.id]['occupied_weight'], 20)
+        proposed = caller.validate_placement(run.id, self.product.id, 10, self.bin.id, self.destination.id)
+        self.assertEqual(proposed['required_weight'], 20)
 
     def test_T285_database_backed_concurrency(self):
         run = self.request()

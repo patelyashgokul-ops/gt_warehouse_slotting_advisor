@@ -60,9 +60,9 @@ class Measurement(models.AbstractModel):
             [run.company_id.id, locations.ids])
         if self.env.cr.fetchone()[0] != len(quants):
             raise AccessError(_('Inventory stock access is insufficient for a complete warehouse analysis.'))
-        profiles = self.env['gt.slotting.location.profile'].search([
+        profiles = self.env['gt.slotting.location.profile'].with_context(active_test=True).search([
             ('company_id', '=', run.company_id.id), ('warehouse_id', '=', run.warehouse_id.id)])
-        product_profiles = self.env['gt.slotting.product.profile'].search([
+        product_profiles = self.env['gt.slotting.product.profile'].with_context(active_test=True).search([
             ('company_id', '=', run.company_id.id), ('product_id', 'in', quants.product_id.ids)])
         pp = {p.product_id.id: p for p in product_profiles}
         lp = {p.location_id.id: p for p in profiles}
@@ -269,7 +269,7 @@ class Measurement(models.AbstractModel):
         live = self._measure(run, run._locations())
         products = {p['product_id'] for p in proposals}
         products.update(o['product_id'] for p in proposals for o in p.get('obligations') or [])
-        profiles = self.env['gt.slotting.product.profile'].search([
+        profiles = self.env['gt.slotting.product.profile'].with_context(active_test=True).search([
             ('company_id', '=', run.company_id.id), ('product_id', 'in', list(products))])
         profile_map = {p.product_id.id: p for p in profiles}
         return [self._validate_placement(run, live, profile_map, **proposal) for proposal in proposals]
