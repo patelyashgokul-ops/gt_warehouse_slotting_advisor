@@ -1,0 +1,221 @@
+<odoo>
+  <record id="view_plan_list" model="ir.ui.view">
+    <field name="name">gt.slotting.plan.list</field>
+    <field name="model">gt.slotting.plan</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="name" />
+        <field name="run_id" />
+        <field name="warehouse_id" />
+        <field name="revision" />
+        <field name="generated_at" />
+        <field name="recommended_count" />
+        <field name="blocked_count" />
+        <field name="labor_value" />
+        <field name="relocation_cost" />
+        <field name="net_benefit" />
+        <field name="projected_hours" />
+      </list>
+    </field>
+  </record>
+  <record id="view_plan_form" model="ir.ui.view">
+    <field name="name">gt.slotting.plan.form</field>
+    <field name="model">gt.slotting.plan</field>
+    <field name="arch" type="xml">
+      <form create="0" edit="0" delete="0">
+        <header>
+          <button name="action_revision" type="object" string="Recalculate New Revision" groups="gt_warehouse_slotting_advisor.group_planner" />
+        </header>
+        <sheet>
+          <div class="alert alert-info">Advisory scenario only. Capacity is not reserved. Alternative feasibility is a generation-time snapshot; choosing another bin requires a new revision. Estimated labor value is not guaranteed cash savings.</div>
+          <group>
+            <field name="name" />
+            <field name="run_id" />
+            <field name="warehouse_id" />
+            <field name="revision" />
+            <field name="generated_at" />
+            <field name="recommended_count" />
+            <field name="blocked_count" />
+            <field name="labor_value" />
+            <field name="relocation_cost" />
+            <field name="net_benefit" />
+            <field name="projected_hours" />
+            <field name="company_id" />
+            <field name="currency_id" />
+            <field name="calculation_version" />
+          </group>
+          <field name="predecessor_id" />
+          <field name="generated_by" />
+          <field name="duration" />
+          <field name="evaluated_sources" />
+          <field name="evaluated_candidates" />
+          <field name="data_quality" />
+          <field name="recommendation_ids" />
+          <field name="snapshot" string="Protected calculation inputs and results" />
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="view_plan_search" model="ir.ui.view">
+    <field name="name">gt.slotting.plan.search</field>
+    <field name="model">gt.slotting.plan</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="warehouse_id" />
+        <field name="name" />
+      </search>
+    </field>
+  </record>
+  <record id="action_plan" model="ir.actions.act_window">
+    <field name="name">Slotting Plans</field>
+    <field name="res_model">gt.slotting.plan</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_plan" name="Slotting Plans" parent="menu_slotting" action="action_plan" sequence="25" />
+  <record id="view_recommendation_list" model="ir.ui.view">
+    <field name="name">gt.slotting.recommendation.list</field>
+    <field name="model">gt.slotting.recommendation</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="product_id" />
+        <field name="abc" />
+        <field name="source_id" />
+        <field name="destination_id" />
+        <field name="quantity" />
+        <field name="picks_per_day" />
+        <field name="seconds_saved" />
+        <field name="labor_value" />
+        <field name="relocation_cost" />
+        <field name="net_benefit" />
+        <field name="payback" />
+        <field name="state" />
+      </list>
+    </field>
+  </record>
+  <record id="view_recommendation_form" model="ir.ui.view">
+    <field name="name">gt.slotting.recommendation.form</field>
+    <field name="model">gt.slotting.recommendation</field>
+    <field name="arch" type="xml">
+      <form create="0" edit="0" delete="0">
+        <header />
+        <sheet>
+          <div class="alert alert-info">Advisory scenario only. Capacity is not reserved. Alternative feasibility is a generation-time snapshot; choosing another bin requires a new revision. Estimated labor value is not guaranteed cash savings.</div>
+          <group>
+            <field name="product_id" />
+            <field name="abc" />
+            <field name="source_id" />
+            <field name="destination_id" />
+            <field name="quantity" />
+            <field name="picks_per_day" />
+            <field name="seconds_saved" />
+            <field name="labor_value" />
+            <field name="relocation_cost" />
+            <field name="net_benefit" />
+            <field name="payback" />
+            <field name="state" />
+            <field name="company_id" />
+            <field name="currency_id" />
+            <field name="calculation_version" />
+          </group>
+          <field name="reason" />
+          <field name="candidate_ids" />
+          <field name="snapshot" string="Protected calculation inputs and results" />
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="view_recommendation_search" model="ir.ui.view">
+    <field name="name">gt.slotting.recommendation.search</field>
+    <field name="model">gt.slotting.recommendation</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="warehouse_id" />
+        <field name="product_id" />
+        <field name="source_id" />
+        <field name="abc" />
+        <filter name="recommended" string="Recommended" domain="[('state','=','recommended')]" />
+        <filter name="blocked" string="Blocked" domain="[('state','=','blocked')]" />
+        <filter name="fast" string="Fast Movers" domain="[('abc','=','a')]" />
+        <filter name="benefit" string="High Benefit" domain="[('net_benefit','&gt;=',100)]" />
+        <filter name="payback" string="Short Payback" domain="[('state','=','recommended'),('payback','&lt;=',10)]" />
+      </search>
+    </field>
+  </record>
+  <record id="action_recommendation" model="ir.actions.act_window">
+    <field name="name">Recommendations</field>
+    <field name="res_model">gt.slotting.recommendation</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_recommendation" name="Recommendations" parent="menu_slotting" action="action_recommendation" sequence="26" />
+  <record id="view_candidate_list" model="ir.ui.view">
+    <field name="name">gt.slotting.candidate.list</field>
+    <field name="model">gt.slotting.candidate</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="rank" />
+        <field name="selected" />
+        <field name="destination_id" />
+        <field name="seconds_saved" />
+        <field name="labor_value" />
+        <field name="relocation_cost" />
+        <field name="net_benefit" />
+        <field name="payback" />
+        <field name="capacity_margin" />
+      </list>
+    </field>
+  </record>
+  <record id="view_candidate_form" model="ir.ui.view">
+    <field name="name">gt.slotting.candidate.form</field>
+    <field name="model">gt.slotting.candidate</field>
+    <field name="arch" type="xml">
+      <form create="0" edit="0" delete="0">
+        <header>
+          <button name="action_evaluate_revision" type="object" string="Recalculate New Revision" groups="gt_warehouse_slotting_advisor.group_planner" />
+        </header>
+        <sheet>
+          <div class="alert alert-info">Advisory scenario only. Capacity is not reserved. Alternative feasibility is a generation-time snapshot; choosing another bin requires a new revision. Estimated labor value is not guaranteed cash savings.</div>
+          <group>
+            <field name="rank" />
+            <field name="selected" />
+            <field name="destination_id" />
+            <field name="seconds_saved" />
+            <field name="labor_value" />
+            <field name="relocation_cost" />
+            <field name="net_benefit" />
+            <field name="payback" />
+            <field name="capacity_margin" />
+            <field name="company_id" />
+            <field name="currency_id" />
+            <field name="calculation_version" />
+          </group>
+          <field name="snapshot" string="Protected calculation inputs and results" />
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="view_candidate_search" model="ir.ui.view">
+    <field name="name">gt.slotting.candidate.search</field>
+    <field name="model">gt.slotting.candidate</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="warehouse_id" />
+        <field name="destination_id" />
+      </search>
+    </field>
+  </record>
+  <record id="action_candidate" model="ir.actions.act_window">
+    <field name="name">Alternative Destinations</field>
+    <field name="res_model">gt.slotting.candidate</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <record id="view_run_planning" model="ir.ui.view">
+    <field name="name">gt.slotting.run.planning</field>
+    <field name="model">gt.slotting.run</field>
+    <field name="inherit_id" ref="view_run_form" />
+    <field name="arch" type="xml">
+      <xpath expr="//header" position="inside">
+        <button name="action_generate_recommendations" type="object" string="Generate Recommendations" invisible="state != 'completed'" groups="gt_warehouse_slotting_advisor.group_planner" />
+      </xpath>
+    </field>
+  </record>
+</odoo>
