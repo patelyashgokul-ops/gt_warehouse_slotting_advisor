@@ -351,10 +351,93 @@ class TestReporting(SlottingFixture):
         report=self.env['report.gt_warehouse_slotting_advisor.warehouse_summary'].with_user(viewer)
         self.assertEqual(report._get_report_values([own.id])['doc_ids'],[own.id])
         self.rejects(lambda:report._get_report_values([run.id]))
+        self.rejects(lambda:self.env['gt.slotting.comparison'].with_user(self.users['planner'])._prepare(own,run,self.env['gt.slotting.recommendation']))
         self.rejects(lambda:report.with_user(self.users['operator'])._get_report_values([own.id]))
         html=self.env['ir.actions.report'].with_user(viewer)._render_qweb_html('gt_warehouse_slotting_advisor.warehouse_summary',[own.id])[0]
         self.assertIn(b'Estimated Warehouse Improvement Summary',html)
         _logger.info('P5_EXPORT_SECURITY authorized=%s denied_company=%s printable_bytes=%s',own.id,run.company_id.id,len(html))
+
+    def test_P5_T013_T015_T033_T044_lifecycle_financial_partition(self):
+        run=self.setup_plan(alternatives=1)
+        run.policy_id.with_user(self.users['manager']).write(dict(hourly_labor_cost=1000,relocation_minutes=6,additional_expense=1,minimum_benefit=.01))
+        plan=self.generate(run)
+        rec=plan.recommendation_ids.filtered(lambda r:r.state=='recommended').with_user(self.users['manager'])
+        self.assertEqual(len(rec),1)
+        data=self.dashboard()
+        financial=data['financial']['stages']['proposed']
+        self.assertAlmostEqual(financial['labor_value'],180.56)
+        self.assertAlmostEqual(financial['relocation_cost'],101)
+        self.assertAlmostEqual(financial['net_benefit'],79.56)
+        self.assertAlmostEqual(financial['projected_hours'],26*25/3600)
+        self.assertAlmostEqual(financial['payback'],101/(25/3600*1000))
+        rec.action_approve()
+        data=self.dashboard()
+        self.assertEqual(self.cards(data)['completed'],0)
+        self.assertEqual(data['financial']['stages']['proposed']['net_benefit'],0)
+        self.assertEqual(data['financial']['stages']['approved']['net_benefit'],79.56)
+        rec.action_create_transfer()
+        p=rec.picking_id
+        p.action_confirm();p.action_assign();p.move_ids.picked=True;p.button_validate()
+        data=self.dashboard()
+        self.assertEqual(data['financial']['stages']['approved']['net_benefit'],0)
+        self.assertEqual(data['financial']['stages']['completed']['net_benefit'],79.56)
+        self.assertEqual(self.cards(data)['completed'],1)
+        self.assertEqual(rec.actual_quantity,rec.quantity)
+
+    def test_P5_T067_T076_T079_T083_disabled_failure_and_rollback(self):
+        policy=self.enable_schedule()
+        before=self.safety()
+        now=datetime(2026,12,4,3)
+        with self.cr.savepoint() as sp:
+            job=policy._scheduled_occurrence(now)
+            self.assertEqual(job.state,'completed')
+            self.assertEqual(job.skipped_occurrences,2)
+            sp.rollback()
+        self.env.invalidate_all()
+        self.assertFalse(self.env['gt.slotting.schedule.execution'].search([('policy_id','=',policy.id)]))
+        success=policy._scheduled_occurrence(now)
+        self.assertEqual(success.state,'completed')
+        policy.write({'schedule_hour':1})
+        model=type(self.env['gt.slotting.measurement'])
+        with patch.object(model,'_measure',side_effect=ValidationError('Deliberate scheduled measurement failure')):
+            failed=policy._scheduled_occurrence(now)
+        self.assertEqual(failed.state,'failed')
+        self.assertEqual(failed.run_id.state,'failed')
+        self.assertEqual(success.run_id.state,'completed')
+        self.assertEqual(before,self.safety())
+        policy.write({'scheduled_analysis':False})
+        self.assertFalse(policy._scheduled_occurrence(now))
+        self.rejects(lambda:policy.with_user(self.users['planner']).with_context(internal=True,sudo=True).write({'scheduled_analysis':True}))
+
+    def test_P5_T080_T082_T095_T097_revoked_recipient_and_execution_permissions(self):
+        policy=self.enable_schedule()
+        self.users['planner'].write({'group_ids':[Command.unlink(self.env.ref('stock.group_stock_user').id)]})
+        job=policy._scheduled_occurrence(datetime(2026,12,4,3))
+        self.assertEqual(job.state,'failed')
+        self.assertFalse(job.run_id)
+        self.assertEqual(job.activity_ids.user_id,self.users['manager'])
+        self.assertFalse(job.activity_ids.filtered(lambda a:'labor' in (a.summary or '').lower()))
+        self.users['manager'].write({'slotting_warehouse_ids':[Command.clear()]})
+        policy._notify_schedule(job)
+        self.assertFalse(job.activity_ids)
+        self.rejects(lambda:job.with_user(self.users['operator']).export_data(['failure_summary','run_id/configuration']))
+
+    def test_P5_T049_T050_T052_T058_T061_clean_window_and_cohort_rejections(self):
+        rec,baseline,followup=self.completed_cohort()
+        comparison=self.env['gt.slotting.comparison'].with_user(self.users['planner'])
+        def after(start,end,source_ids=None):
+            run=self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(company_id=self.company.id,
+                warehouse_id=self.warehouse.id,policy_id=baseline.policy_id.id,
+                source_bin_ids=[Command.set(source_ids or baseline.source_bin_ids.ids)],date_start=start,date_end=end,working_days=1,analysis_tz='UTC'))
+            self.execute(run)
+            return run
+        during=after('2026-12-01','2026-12-03')
+        self.rejects(lambda:comparison._prepare(baseline,during,rec))
+        zero=after('2026-12-03','2026-12-03')
+        self.rejects(lambda:comparison._prepare(baseline,zero,rec))
+        changed_scope=after('2026-12-02','2026-12-03',[self.destination.id])
+        self.rejects(lambda:comparison._prepare(baseline,changed_scope,rec))
+        self.rejects(lambda:comparison._prepare(baseline,followup,rec|rec.plan_id.recommendation_ids))
 
 
 def picking_data(picking):
