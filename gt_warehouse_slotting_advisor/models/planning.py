@@ -374,6 +374,12 @@ class Plan(models.Model):
                     capacity_margin=c['margin']))
         if candidate_values:
             self.env['gt.slotting.candidate']._insert(run, candidate_values)
+        if predecessor:
+            for previous in predecessor.recommendation_ids:
+                if not previous.commitment_id and not previous.picking_id and previous.workflow_state in ('pending','deferred','stale'):
+                    old_state = previous.workflow_state
+                    previous._workflow_write({'workflow_state':'superseded'})
+                    previous._event('RECOMMENDATION_SUPERSEDED',old_state, data={'replacement_plan_id':plan.id})
         self.search([('run_id','=',run.id)]).invalidate_recordset(['is_latest'])
         return plan
 
