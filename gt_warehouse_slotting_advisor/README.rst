@@ -1,3 +1,20 @@
+Warehouse Slotting Advisor - Release 20.0.6.0.0
+==============================================
+
+Golok Technology | Odoo 20 Community | USD 179 | OPL-1
+Support: patelyash.gokul@gmail.com
+
+Customer instructions are in docs/installation.rst, docs/customer_guide.rst and
+docs/calculation_reference.rst. Read RELEASE_STATUS.rst before using a release
+candidate. Phase 6 verification and exact artifact evidence are retained under
+.test/warehouse_slotting_advisor/phase_06/. The acceptance baseline is unchanged.
+
+The development notes below are retained as historical evidence; current release
+status and the customer guides supersede their dated phase-completion statements.
+
+Historical development notes
+=============================
+
 Warehouse Slotting Advisor - Phase 4
 ====================================
 Publisher: Golok Technology | Version 20.0.4.0.0 | Odoo 20 Community
