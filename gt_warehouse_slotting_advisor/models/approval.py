@@ -76,9 +76,12 @@ class Commitment(models.Model):
     uom_id = fields.Many2one('uom.uom', required=True, ondelete='restrict')
     source_id = fields.Many2one('stock.location', required=True, check_company=True, ondelete='restrict')
     destination_id = fields.Many2one('stock.location', required=True, check_company=True, ondelete='restrict')
+    source_rack_id = fields.Many2one('gt.slotting.location.profile', check_company=True, ondelete='restrict')
+    destination_rack_id = fields.Many2one('gt.slotting.location.profile', check_company=True, ondelete='restrict')
     quantity = fields.Float(required=True)
     volume = fields.Float(required=True)
     weight = fields.Float(required=True)
+    rack_weight = fields.Float(string='Additional rack load (kg)')
     picking_id = fields.Many2one('stock.picking', check_company=True, ondelete='restrict')
     state = fields.Selection([(v, v.title()) for v in ('active', 'linked', 'fulfilled', 'released', 'cancelled')], required=True, index=True)
     released_by = fields.Many2one('res.users', ondelete='restrict')
@@ -101,10 +104,16 @@ class Commitment(models.Model):
     def _acquire(self, rec, evidence):
         rec._decision_authorize()
         cap = evidence['physical']
+        profiles = {p.location_id.id:p for p in self.env['gt.slotting.location.profile'].search([
+            ('company_id','=',rec.company_id.id),('location_id','in',[rec.source_id.id,rec.destination_id.id])])}
+        source_rack = profiles[rec.source_id.id].rack_id
+        destination_rack = profiles[rec.destination_id.id].rack_id
         return super(Commitment, self.sudo().with_context({})).create(dict(
             recommendation_id=rec.id, revision=rec.plan_id.revision, company_id=rec.company_id.id,
             warehouse_id=rec.warehouse_id.id, product_id=rec.product_id.id, uom_id=rec.product_id.uom_id.id,
             source_id=rec.source_id.id, destination_id=rec.destination_id.id, quantity=rec.quantity,
+            source_rack_id=source_rack.id, destination_rack_id=destination_rack.id,
+            rack_weight=0 if source_rack==destination_rack else cap['required_weight'],
             volume=cap['required_volume'], weight=cap['required_weight'], state='active'))
 
     def _change(self, values):
@@ -129,6 +138,9 @@ class RecommendationApproval(models.Model):
     decided_by = fields.Many2one('res.users', ondelete='restrict', copy=False)
     decided_at = fields.Datetime(copy=False)
     review_date = fields.Date(copy=False)
+    executed_at = fields.Datetime(copy=False)
+    executed_by = fields.Many2one('res.users', ondelete='restrict', copy=False)
+    actual_quantity = fields.Float(copy=False)
     audit_ids = fields.One2many('gt.slotting.audit', 'recommendation_id')
 
     def _workflow_write(self, values):
@@ -291,6 +303,7 @@ class RecommendationApproval(models.Model):
                 raise ValidationError(_('The relocation transfer must remain draft.'))
             self.commitment_id._change(dict(picking_id=picking.id, state='linked'))
             self._workflow_write(dict(picking_id=picking.id, workflow_state='transfer_created'))
+            self._clear_review_activities()
             picking._slotting_integrity()
             self._event('TRANSFER_CREATED', 'approved')
             return self.action_open_transfer()
@@ -344,6 +357,11 @@ class RecommendationApproval(models.Model):
                 raise ValidationError(_('Approval has no active capacity obligation.'))
             self._event('STATUS_RECONCILED')
         return True
+
+    def _clear_review_activities(self):
+        self.env['mail.activity'].sudo().search([('res_model','=','gt.slotting.recommendation'),('res_id','=',self.id),
+            ('summary','in',['Slotting recommendation awaits approval','Approved slotting relocation awaits draft transfer',
+                'Slotting relocation requires review','Review deferred slotting recommendation','Slotting relocation cancelled'])]).unlink()
 
 
 class DecisionWizard(models.TransientModel):

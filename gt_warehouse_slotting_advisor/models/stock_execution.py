@@ -246,7 +246,12 @@ class Picking(models.Model):
                 target = 'transfer_created' if state == 'draft' else 'in_progress'
                 event = 'TRANSFER_CONFIRMED'
             if previous != target:
-                rec._workflow_write({'workflow_state': target})
+                values = {'workflow_state': target}
+                if target == 'completed':
+                    values.update(executed_at=picking.date_done or fields.Datetime.now(), executed_by=self.env.uid,
+                        actual_quantity=sum(picking.move_line_ids.mapped('quantity_product_uom')))
+                    rec._clear_review_activities()
+                rec._workflow_write(values)
                 rec._event(event, previous, actor=self.env.uid)
 
     @api.model_create_multi
