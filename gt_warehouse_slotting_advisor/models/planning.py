@@ -118,7 +118,7 @@ class Plan(models.Model):
         lp = {p.location_id.id: p for p in profiles}
         destinations = sorted([p for p in profiles if p.profile_type == 'bin' and p.destination_eligible
             and p.readiness == 'ready' and p.location_id.id in leaves and p.location_id.active
-            and p.location_id.usage == 'internal' and not p.location_id.scrap_location], key=lambda p: p.location_id.id)
+            and p.location_id.usage == 'internal'], key=lambda p: p.location_id.id)
         history = {(h.product_id.id, h.location_id.id): h for h in run.velocity_ids}
         historical_stock = {o.location_id.id: (o.measurements or {}).get('stock_quantities', {}) for o in run.occupancy_ids}
         ledger = Ledger(live, pp, locmap, obligations)
