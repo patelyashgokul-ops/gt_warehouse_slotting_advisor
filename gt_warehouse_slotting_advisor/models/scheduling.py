@@ -162,8 +162,9 @@ class SchedulePolicy(models.Model):
         if not job:
             # Narrow append-only bookkeeping. No business records or stock are elevated.
             job = model._record(dict(policy_id=self.id,company_id=self.company_id.id,warehouse_id=self.warehouse_id.id,
-                occurrence=due,execution_type='analysis',state='running',attempted_at=fields.Datetime.now(),skipped_occurrences=skipped))
-        job._update(dict(state='running',attempted_at=fields.Datetime.now(),failure_summary=False))
+                execution_user_id=self.execution_user_id.id,occurrence=due,execution_type='analysis',state='running',
+                attempted_at=fields.Datetime.now(),skipped_occurrences=skipped))
+        job._update(dict(state='running',attempted_at=fields.Datetime.now(),failure_summary=False,attempt_count=job.attempt_count+1))
         try:
             with self.env.cr.savepoint():
                 scoped = self._execution_environment()
@@ -176,7 +177,7 @@ class SchedulePolicy(models.Model):
                         date_start=end-timedelta(days=self.lookback_days-1),date_end=end,
                         analysis_tz=self.schedule_timezone,working_days=self.analysis_working_days))
                     run.action_run()
-                    job._update({'run_id':run.id})
+                    job._update({'run_id':run.id,'analysis_attempt_ids':[(4,run.id)]})
                     if run.state != 'completed':
                         job._update(dict(state='failed',failure_summary=_('Analysis failed; review the run and server diagnostics.')))
                         self._notify_schedule(job)
@@ -240,6 +241,9 @@ class ScheduleExecution(models.Model):
     occurrence = fields.Datetime(required=True,index=True)
     execution_type = fields.Selection([('analysis','Advisory analysis')],required=True)
     attempted_at = fields.Datetime(required=True)
+    execution_user_id = fields.Many2one('res.users',ondelete='restrict',string='Configured execution identity at occurrence creation')
+    attempt_count = fields.Integer()
+    analysis_attempt_ids = fields.Many2many('gt.slotting.run',string='Recorded analysis attempts',check_company=True)
     completed_at = fields.Datetime()
     state = fields.Selection([(s,s.replace('_',' ').title()) for s in ('running','failed','plan_failed','completed')],required=True)
     failure_summary = fields.Char()
