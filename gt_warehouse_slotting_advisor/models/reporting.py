@@ -192,10 +192,11 @@ class ExecutionReport(models.Model):
 
     def _unknown_export_fields(self):
         unknown = {'roi'} if not self.roi_defined else set()
-        if not self.snapshot_metrics_known:
+        if self.state != 'recommended':
             unknown.update(('seconds_saved','labor_value','relocation_cost','net_benefit',
-                            'payback','projected_hours','daily_minutes',
-                            'projected_hours_snapshot','daily_value_snapshot'))
+                            'payback'))
+        if not self.snapshot_metrics_known:
+            unknown.update(('projected_hours','daily_minutes','projected_hours_snapshot','daily_value_snapshot'))
         if not self.env.user.has_group('stock.group_stock_user'):
             return unknown
         dates = (self.approved_at, self.transfer_created_at, self.transfer_completed_at)

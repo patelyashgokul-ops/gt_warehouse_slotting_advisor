@@ -87,10 +87,10 @@
         <field name="quantity"/>
         <field name="picks_per_day"/>
         <field name="seconds_saved"/>
-        <field name="labor_value" invisible="not snapshot_metrics_known"/>
-        <field name="relocation_cost" invisible="not snapshot_metrics_known"/>
-        <field name="net_benefit" invisible="not snapshot_metrics_known"/>
-        <field name="payback" invisible="not snapshot_metrics_known"/>
+        <field name="labor_value" invisible="state != 'recommended'"/>
+        <field name="relocation_cost" invisible="state != 'recommended'"/>
+        <field name="net_benefit" invisible="state != 'recommended'"/>
+        <field name="payback" invisible="state != 'recommended'"/>
         <field name="state"/>
       <field name="snapshot_metrics_known" column_invisible="True"/></list>
     </field>
@@ -110,17 +110,17 @@
             <field name="destination_id"/>
             <field name="quantity"/>
             <field name="picks_per_day"/>
-            <field name="seconds_saved" invisible="not snapshot_metrics_known"/>
-            <field name="labor_value" invisible="not snapshot_metrics_known"/>
-            <field name="relocation_cost" invisible="not snapshot_metrics_known"/>
-            <field name="net_benefit" invisible="not snapshot_metrics_known"/>
-            <field name="payback" invisible="not snapshot_metrics_known"/>
+            <field name="seconds_saved" invisible="state != 'recommended'"/>
+            <field name="labor_value" invisible="state != 'recommended'"/>
+            <field name="relocation_cost" invisible="state != 'recommended'"/>
+            <field name="net_benefit" invisible="state != 'recommended'"/>
+            <field name="payback" invisible="state != 'recommended'"/>
             <field name="state"/>
             <field name="company_id"/>
             <field name="currency_id"/>
             <field name="calculation_version"/>
           <field name="snapshot_metrics_known" invisible="1"/></group>
-          <p invisible="roi_defined or not snapshot_metrics_known">ROI is unavailable when relocation cost is zero.</p><p invisible="snapshot_metrics_known">Financial estimates are unavailable for this blocked or legacy recommendation. Review its explanation and data quality.</p><group string="Snapshot details">
+          <p invisible="roi_defined or state != 'recommended'">ROI is unavailable when relocation cost is zero.</p><p invisible="state == 'recommended'">Financial estimates are unavailable for this blocked recommendation. Review its explanation and data quality.</p><group string="Snapshot details">
             <field name="physical_quantity"/>
             <field name="reserved_quantity"/>
             <field name="unsupported_quantity"/>

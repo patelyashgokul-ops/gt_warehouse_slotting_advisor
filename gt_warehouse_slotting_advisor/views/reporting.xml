@@ -225,9 +225,9 @@
         <field name="workflow_state"/>
         <field name="commitment_id"/>
         <field name="approved_by"/>
-        <field name="net_benefit" invisible="not snapshot_metrics_known"/>
+        <field name="net_benefit" invisible="state != 'recommended'"/>
         <field name="currency_id"/>
-      <field name="snapshot_metrics_known" column_invisible="True"/></list>
+      <field name="snapshot_metrics_known" column_invisible="True"/><field name="state" column_invisible="True"/></list>
     </field>
   </record>
   <record id="action_execution_report" model="ir.actions.act_window">
@@ -266,10 +266,10 @@
         <field name="seconds_saved"/>
         <field name="daily_minutes"/>
         <field name="projected_hours_snapshot"/>
-        <field name="labor_value" invisible="not snapshot_metrics_known"/>
-        <field name="relocation_cost" invisible="not snapshot_metrics_known"/>
-        <field name="net_benefit" invisible="not snapshot_metrics_known"/>
-        <field name="payback" invisible="not snapshot_metrics_known"/>
+        <field name="labor_value" invisible="state != 'recommended'"/>
+        <field name="relocation_cost" invisible="state != 'recommended'"/>
+        <field name="net_benefit" invisible="state != 'recommended'"/>
+        <field name="payback" invisible="state != 'recommended'"/>
         <field name="state"/>
         <field name="workflow_state"/>
         <field name="create_date"/>
