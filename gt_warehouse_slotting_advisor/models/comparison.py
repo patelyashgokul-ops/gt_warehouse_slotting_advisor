@@ -137,6 +137,8 @@ class Comparison(models.Model):
                 product_id=r['product_id'],snapshot=r,baseline_events=r['baseline_events'],followup_events=r['followup_events'],
                 baseline_seconds_per_pick=r['baseline_seconds_per_pick'],followup_seconds_per_pick=r['followup_seconds_per_pick'],
                 normalized_daily_seconds_saved=r['normalized_daily_seconds_saved']) for r in rows])
+            self.env['gt.slotting.audit']._emit(baseline,'COMPARISON_GENERATED',data=dict(
+                comparison_id=result.id,followup_run_id=followup.id,product_count=len(rows)))
             return result
 
 
