@@ -41,7 +41,7 @@ class Run(models.Model):
     date_end = fields.Date(required=True, help='Inclusive local date; converted to an exclusive next-day UTC boundary.')
     analysis_tz = fields.Char(default=lambda s: s.env.user.tz or 'UTC', required=True)
     working_days = fields.Integer(required=True, default=1)
-    state = fields.Selection([(x, x.title()) for x in ('draft', 'running', 'completed', 'failed', 'cancelled')], default='draft', required=True, index=True)
+    state = fields.Selection([(x, x.title()) for x in ('draft', 'running', 'completed', 'failed', 'cancelled')], default='draft', required=True, index=True, readonly=True)
     requested_by = fields.Many2one('res.users', default=lambda s: s.env.user, readonly=True)
     started_at = fields.Datetime(readonly=True)
     finished_at = fields.Datetime(readonly=True)
