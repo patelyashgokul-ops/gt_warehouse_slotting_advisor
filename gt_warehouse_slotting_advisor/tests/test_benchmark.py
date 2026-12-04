@@ -4,6 +4,7 @@ import logging
 import platform
 import time
 import faulthandler
+from pathlib import Path
 from unittest.mock import patch
 
 from odoo.tests import tagged
@@ -24,8 +25,10 @@ class TestBenchmark(SlottingFixture):
         cls.users['planner'].write({'group_ids': [(4, cls.env.ref('stock.group_stock_user').id)]})
 
     def test_batch_1000_products_100_bins_10000_done_lines(self):
-        phase='phase_05' if self.cr.dbname.startswith('gt_slotting_p5_') else 'phase_04'
-        diagnostic=open('.test/warehouse_slotting_advisor/'+phase+'/performance_thread.txt','w')
+        phase='phase_06' if self.cr.dbname.startswith('gt_slotting_p6_') else 'phase_05' if self.cr.dbname.startswith('gt_slotting_p5_') else 'phase_04'
+        diagnostic_path=Path('.test/warehouse_slotting_advisor')/phase/'performance_thread.txt'
+        diagnostic_path.parent.mkdir(parents=True,exist_ok=True)
+        diagnostic=diagnostic_path.open('w')
         self.addCleanup(diagnostic.close)
         faulthandler.dump_traceback_later(90,repeat=True,file=diagnostic)
         self.addCleanup(faulthandler.cancel_dump_traceback_later)

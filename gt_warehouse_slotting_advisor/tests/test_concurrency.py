@@ -34,11 +34,11 @@ def independent_process(method):
         # finish. A separate fully initialized Odoo process provides real request
         # concurrency without releasing/patching that production registry lock.
         script=Path(__file__).with_name('run_concurrency.py')
-        result=subprocess.run([sys.executable,str(script),config['config'],self.database,method.__name__],
-            capture_output=True,text=True,timeout=110)
         phase = 'phase_06' if self.database.startswith('gt_slotting_p6_') else 'phase_05' if self.database.startswith('gt_slotting_p5_') else 'phase_04'
         evidence=Path('.test/warehouse_slotting_advisor')/phase/(method.__name__+'.log')
         evidence.parent.mkdir(parents=True,exist_ok=True)
+        result=subprocess.run([sys.executable,str(script),config['config'],self.database,method.__name__],
+            capture_output=True,text=True,timeout=110)
         evidence.write_text(result.stdout+'\n'+result.stderr,encoding='utf-8')
         self.assertEqual(result.returncode,0,result.stdout[-3000:]+result.stderr[-6000:])
     return wrapped
@@ -128,7 +128,9 @@ class TestSlottingConcurrency(BaseCase):
             raise AssertionError('Whole-transaction retry budget exhausted')
 
         phase = 'phase_06' if self.database.startswith('gt_slotting_p6_') else 'phase_04'
-        with open('.test/warehouse_slotting_advisor/'+phase+'/thread_diagnostics.txt','w') as diagnostic:
+        diagnostic_path=Path('.test/warehouse_slotting_advisor')/phase/'thread_diagnostics.txt'
+        diagnostic_path.parent.mkdir(parents=True,exist_ok=True)
+        with diagnostic_path.open('w') as diagnostic:
             faulthandler.dump_traceback_later(25,file=diagnostic)
             try:
                 with ThreadPoolExecutor(max_workers=2) as pool:
