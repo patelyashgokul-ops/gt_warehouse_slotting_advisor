@@ -7,7 +7,7 @@ import logging
 import time
 
 from odoo import fields
-from odoo.tests import TransactionCase, tagged
+from odoo.tests import TransactionCase, tagged, Form
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import mute_logger
 
@@ -19,6 +19,21 @@ _logger = logging.getLogger(__name__)
 
 @tagged('post_install', '-at_install', 'slotting_phase2')
 class TestAnalytics(SlottingFixture):
+    def test_P6_new_analysis_form_keeps_service_outputs_readonly(self):
+        policy=self.policy(picking_type_ids=[(6,0,[self.warehouse.out_type_id.id])])
+        with Form(self.env['gt.slotting.run'].with_user(self.users['planner']),
+                  view=self.env.ref('gt_warehouse_slotting_advisor.view_run_form')) as form:
+            form.warehouse_id=self.warehouse
+            form.policy_id=policy
+            form.source_bin_ids.add(self.bin)
+            form.date_start='2026-11-01'
+            form.date_end='2026-11-30'
+            form.working_days=20
+            form.analysis_tz='UTC'
+        self.assertEqual(form.record.state,'draft')
+        self.assertEqual(form.record.requested_by,self.users['planner'])
+        self.assertEqual(form.record.total_events,0)
+
 
     @classmethod
     def setUpClass(cls):
