@@ -36,7 +36,7 @@ def independent_process(method):
         script=Path(__file__).with_name('run_concurrency.py')
         result=subprocess.run([sys.executable,str(script),config['config'],self.database,method.__name__],
             capture_output=True,text=True,timeout=110)
-        phase = 'phase_05' if self.database.startswith('gt_slotting_p5_') else 'phase_04'
+        phase = 'phase_06' if self.database.startswith('gt_slotting_p6_') else 'phase_05' if self.database.startswith('gt_slotting_p5_') else 'phase_04'
         evidence=Path('.test/warehouse_slotting_advisor')/phase/(method.__name__+'.log')
         evidence.parent.mkdir(parents=True,exist_ok=True)
         evidence.write_text(result.stdout+'\n'+result.stderr,encoding='utf-8')
@@ -94,7 +94,8 @@ class TestSlottingConcurrency(BaseCase):
                         return dict(outcome='blocked',reason=str(exc),retries=retries,seconds=time.monotonic()-start)
             raise AssertionError('Whole-transaction retry budget exhausted')
 
-        with open('.test/warehouse_slotting_advisor/phase_04/thread_diagnostics.txt','w') as diagnostic:
+        phase = 'phase_06' if self.database.startswith('gt_slotting_p6_') else 'phase_04'
+        with open('.test/warehouse_slotting_advisor/'+phase+'/thread_diagnostics.txt','w') as diagnostic:
             faulthandler.dump_traceback_later(25,file=diagnostic)
             try:
                 with ThreadPoolExecutor(max_workers=2) as pool:

@@ -5,13 +5,14 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 import json
+import os
 from threading import Event
 
 if __name__ == '__main__':
     configuration,database=sys.argv[1:]
-    if not database.startswith('gt_slotting_p5_'):
-        raise RuntimeError('Only disposable Phase 5 databases are allowed.')
-    sys.path.insert(0,str(Path(__file__).resolve().parents[3]/'odoo-20.0'))
+    if not database.startswith(('gt_slotting_p5_', 'gt_slotting_p6_')):
+        raise RuntimeError('Only disposable Phase 5/6 databases are allowed.')
+    sys.path.insert(0,str(Path(os.environ.get('SLOTTING_ODOO_SOURCE', Path(__file__).resolve().parents[3]/'odoo-20.0'))))
     from odoo import api, fields
     from odoo.tools import config
     config.parse_config(['-c',configuration,'-d',database,'--no-http'],setup_logging=True)

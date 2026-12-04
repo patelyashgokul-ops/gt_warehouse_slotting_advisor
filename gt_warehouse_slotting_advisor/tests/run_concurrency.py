@@ -6,9 +6,9 @@ import unittest
 
 if __name__ == '__main__':
     configuration,database,method=sys.argv[1:]
-    if not database.startswith(('gt_slotting_p4_','gt_slotting_p5_')):
-        raise RuntimeError('Only disposable gt_slotting_p4_* databases are allowed.')
-    core=Path(__file__).resolve().parents[3]/'odoo-20.0'
+    if not database.startswith(('gt_slotting_p4_','gt_slotting_p5_','gt_slotting_p6_')):
+        raise RuntimeError('Only disposable gt_slotting_p4/p5/p6 databases are allowed.')
+    core=Path(os.environ.get('SLOTTING_ODOO_SOURCE', Path(__file__).resolve().parents[3]/'odoo-20.0'))
     sys.path.insert(0,str(core))
     os.environ['SLOTTING_CONCURRENCY_CHILD']='1'
     from odoo.tools import config

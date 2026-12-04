@@ -4,8 +4,8 @@ from odoo import fields
 
 
 def build_case(env, case):
-    if not env.cr.dbname.startswith(('gt_slotting_p4_', 'gt_slotting_p5_')):
-        raise RuntimeError('Committed concurrency fixtures require a disposable gt_slotting_p4_* database.')
+    if not env.cr.dbname.startswith(('gt_slotting_p4_', 'gt_slotting_p5_', 'gt_slotting_p6_')):
+        raise RuntimeError('Committed concurrency fixtures require a disposable gt_slotting_p4/p5/p6 database.')
     token = uuid.uuid4().hex[:10]
     company = env['res.company'].create({'name':'P4 concurrency '+token})
     local = env(context={'allowed_company_ids':[company.id]})
