@@ -33,6 +33,7 @@ class TestApproval(SlottingFixture):
         super().setUpClass()
         for role in ('planner', 'manager'):
             cls.users[role].write({'group_ids': [Command.link(cls.env.ref('stock.group_stock_user').id)]})
+        cls.users['operator'].write({'group_ids':[Command.link(cls.env.ref('base.group_allow_export').id)]})
         cls.customer = cls.env.ref('stock.stock_location_customers')
         cls.product.write({'is_storable': True})
 
@@ -539,3 +540,23 @@ class TestApproval(SlottingFixture):
         self.assertEqual(rec.workflow_state,'blocked')
         self.assertEqual(rec.validation_evidence['reasons'],['INCONSISTENT_STOCK_EVIDENCE'])
         self.assertEqual(before,(self.qty(self.bin),self.qty(self.destination)))
+
+    def test_manager_wizard_revalidates_after_preview(self):
+        rec=self.recommendation()
+        rec.action_revalidate()
+        wizard=self.env['gt.slotting.decision'].with_user(self.users['manager']).create(dict(
+            recommendation_id=rec.id,decision='approve',reason='Reviewed current physical stock'))
+        self.assertEqual(wizard.quantity,199)
+        self.assertEqual(wizard.source_id,self.bin)
+        self.assertEqual(wizard.destination_id,self.destination)
+        self.assertEqual(wizard.net_benefit,rec.net_benefit)
+        self.stock(qty=-1)
+        self.rejects(wizard.action_apply)
+        self.assertFalse(rec.commitment_id)
+        self.stock(qty=1)
+        wizard.action_apply()
+        self.assertEqual(rec.workflow_state,'approved')
+        self.assertEqual(rec.commitment_id.state,'active')
+        count=self.env['mail.activity'].sudo().search_count([('res_model','=','gt.slotting.recommendation'),('res_id','=',rec.id)])
+        rec.action_approve()
+        self.assertEqual(count,self.env['mail.activity'].sudo().search_count([('res_model','=','gt.slotting.recommendation'),('res_id','=',rec.id)]))

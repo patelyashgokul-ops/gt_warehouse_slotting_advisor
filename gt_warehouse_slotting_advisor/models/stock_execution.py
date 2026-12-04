@@ -246,6 +246,7 @@ class Picking(models.Model):
             if (move.product_id != rec.product_id or move.company_id != rec.company_id
                     or move.uom_id.id != rec.approval_evidence['uom_id']
                     or rec.product_id.uom_id.compare(move.product_qty, rec.quantity)
+                    or move.uom_id.compare(move.product_uom_qty, rec.quantity)
                     or move.location_id != rec.source_id or move.location_dest_id != rec.destination_id
                     or move.restrict_partner_id or move.move_orig_ids or move.move_dest_ids
                     or move.is_inventory or move.is_scrap):
