@@ -340,6 +340,11 @@ class TestPlanning(SlottingFixture):
         with patch.object(model,'_validate_placement',side_effect=ValidationError('Injected validation failure')):
             self.rejects(lambda:self.generate(run))
         self.assertFalse(self.env['gt.slotting.plan'].search([('run_id','=',run.id)]))
+        candidate = type(self.env['gt.slotting.candidate'])
+        with patch.object(candidate,'_insert',side_effect=ValidationError('Injected persistence failure')):
+            with self.assertRaises(ValidationError):
+                self.generate(run)
+        self.assertFalse(self.env['gt.slotting.plan'].search([('run_id','=',run.id)]))
 
     def test_T391_T399_security_boundaries(self):
         run = self.setup_plan()
@@ -481,3 +486,67 @@ class TestPlanning(SlottingFixture):
         for model in [plan,plan.recommendation_ids,plan.recommendation_ids.candidate_ids]:
             self.rejects(lambda model=model:model.with_user(viewer).with_context(**scope).read(['snapshot']))
         self.assertFalse(self.env['gt.slotting.plan'].with_user(viewer).with_context(**scope)._read_group([],[],['net_benefit:sum'])[0][0])
+
+    def test_T309_source_frequency_separate_from_warehouse(self):
+        run = self.setup_plan()
+        self.stock(location=self.destination,qty=100)
+        for _ in range(3):
+            self.pick(bins=[self.destination],quantities=[1])
+        self.Location.search([('location_id','=',self.destination.id)]).write({'access_seconds':30,'mixing_policy':'mixed'})
+        run2 = self.env['gt.slotting.run'].with_user(self.users['planner']).create(dict(
+            company_id=self.company.id,warehouse_id=self.warehouse.id,policy_id=run.policy_id.id,
+            date_start=run.date_start,date_end=run.date_end,working_days=1,
+            source_bin_ids=[Command.set([self.bin.id,self.destination.id])]))
+        self.execute(run2)
+        self.assertEqual(run2.summary_ids.events,4)
+        plan = self.generate(run2)
+        self.assertEqual(plan.recommendation_ids.filtered(lambda r:r.source_id==self.bin).picks_per_day,1)
+        self.assertEqual(plan.recommendation_ids.filtered(lambda r:r.source_id==self.destination).picks_per_day,3)
+
+    def test_T311_depleted_source_is_blocked(self):
+        run = self.setup_plan()
+        self.stock(qty=-199)
+        rec = self.generate(run).recommendation_ids
+        self.assertEqual(rec.state,'blocked')
+        self.assertEqual(rec.physical_quantity,0)
+        self.assertIn('SOURCE_QUANTITY_UNAVAILABLE',rec.snapshot['reasons'])
+
+    def test_T371_T377_deterministic_revisions_and_priority(self):
+        run = self.setup_plan(alternatives=4)
+        one = self.generate(run)
+        two = self.env['gt.slotting.plan']._generate(run,predecessor=one)
+        self.assertEqual(len(one.recommendation_ids.candidate_ids),3)
+        self.assertEqual(one.recommendation_ids.snapshot['candidates'],two.recommendation_ids.snapshot['candidates'])
+        self.assertEqual(one.snapshot['source_order'],two.snapshot['source_order'])
+        self.assertFalse(one.is_latest)
+        self.assertTrue(two.is_latest)
+        self.assertEqual(self.env['gt.slotting.plan'].search([('is_latest','=',True),('run_id','=',run.id)]),two)
+
+    def test_T376_best_financial_but_physically_invalid(self):
+        run = self.setup_plan()
+        self.Location.search([('location_id','=',self.destination.id)]).write({'max_weight':100})
+        rec = self.generate(run).recommendation_ids
+        self.assertEqual(rec.state,'recommended')
+        self.assertNotEqual(rec.destination_id,self.destination)
+        self.assertEqual(len(rec.candidate_ids),2)
+        self.assertEqual(rec.destination_access_seconds,15)
+
+    def test_T385_T386_product_and_rack_history(self):
+        run = self.setup_plan()
+        plan = self.generate(run)
+        snapshot = deepcopy(plan.recommendation_ids.snapshot)
+        self.Product.search([('product_id','=',self.product.id)]).write({'length':3})
+        self.Location.search([('location_id','=',self.rack.id)]).write({'max_weight':300})
+        revision = self.env['gt.slotting.plan']._generate(run,predecessor=plan)
+        self.assertEqual(plan.recommendation_ids.snapshot,snapshot)
+        self.assertEqual(revision.recommendation_ids.state,'blocked')
+        self.assertEqual(revision.recommendation_ids.snapshot['product']['length'],3)
+
+    def test_freshness_contract(self):
+        run = self.setup_plan()
+        rec = self.generate(run).recommendation_ids
+        self.assertTrue(rec._revalidate_live()['eligible'])
+        self.stock(qty=1)
+        live = rec._revalidate_live()
+        self.assertFalse(live['eligible'])
+        self.assertIn('SOURCE_STOCK_CHANGED',live['reasons'])

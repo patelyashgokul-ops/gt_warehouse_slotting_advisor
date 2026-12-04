@@ -70,6 +70,10 @@ class Ledger:
         self.profiles = profiles
         self.locations = locations
         self.obligations = []
+        self._racks_by_location = {}
+        for rid, rack in live['racks'].items():
+            for lid in rack['measurements']['member_location_ids']:
+                self._racks_by_location.setdefault(lid,set()).add(rid)
         self.unknown_bins = set()
         self.unknown_racks = set()
         self.rack_source_coverage = {}
@@ -77,8 +81,7 @@ class Ledger:
             self.add(obligation)
 
     def rack_ids(self, location):
-        return {rid for rid, r in self.live['racks'].items()
-                if location in r['measurements']['member_location_ids']}
+        return self._racks_by_location.get(location, set())
 
     def add(self, obligation):
         self.obligations.append(dict(obligation))
