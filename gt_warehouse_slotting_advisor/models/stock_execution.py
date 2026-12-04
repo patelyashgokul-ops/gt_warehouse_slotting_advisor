@@ -362,6 +362,7 @@ class Move(models.Model):
     def _action_assign(self, force_qty=False):
         linked = self._slotting_pickings()
         with self.env.cr.savepoint(), stock_service():
+            self.env['gt.slotting.stock.fence']._locations((self.location_id | self.location_dest_id).ids)
             linked._slotting_guard()
             result = super()._action_assign(force_qty=force_qty)
             linked._slotting_integrity()
@@ -377,6 +378,7 @@ class Move(models.Model):
     def _action_done(self, cancel_backorder=False):
         linked = self._slotting_pickings()
         with self.env.cr.savepoint(), stock_service():
+            self.env['gt.slotting.stock.fence']._locations((self.location_id | self.location_dest_id).ids)
             linked._slotting_guard(final=True)
             token = _EXECUTION.set(True)
             try:

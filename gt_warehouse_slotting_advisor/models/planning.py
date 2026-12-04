@@ -51,6 +51,10 @@ class Protected(models.AbstractModel):
             for record in records:
                 self.env['gt.slotting.audit']._emit(record, 'PLAN_GENERATED' if self._name == 'gt.slotting.plan'
                     else 'RECOMMENDATION_GENERATED')
+                if self._name == 'gt.slotting.plan' and record.predecessor_id:
+                    self.env['gt.slotting.audit']._emit(record, 'PLAN_REVISED')
+                elif self._name == 'gt.slotting.recommendation' and record.state == 'recommended':
+                    record._review_activity('Slotting recommendation awaits approval')
         return records
 
 
@@ -507,8 +511,15 @@ class Recommendation(models.Model):
         ledger = Ledger(live, profiles, {l.id: l for l in locations}, obligations)
         if not self.destination_id:
             return dict(eligible=False, reasons=['NO_ELIGIBLE_DESTINATION'])
+        native_inputs = None
+        if picking and self.destination_id.storage_category_id:
+            destination = self.destination_id
+            native_weight = destination._get_weight(set(picking.move_line_ids.ids))[destination]['forecast_weight']
+            incoming = self.env['stock.move.line'].search([('location_dest_id','=',destination.id),
+                ('state','not in',['done','cancel']), ('id','not in',picking.move_line_ids.ids)])
+            native_inputs = {destination.id: dict(forecast_weight=native_weight, incoming_products=set(incoming.product_id.ids))}
         physical = measurement._validate_placement(run, ledger.live, profiles, self.product_id.id,
-            self.quantity, self.source_id.id, self.destination_id.id)
+            self.quantity, self.source_id.id, self.destination_id.id, native_inputs=native_inputs)
         physical['reasons'].extend(ledger.reasons(self.destination_id.id))
         historical = self.snapshot
         stock = live['skus'].get((self.product_id.id, self.source_id.id), {})

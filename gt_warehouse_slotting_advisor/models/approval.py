@@ -112,7 +112,8 @@ class Commitment(models.Model):
 
 
 class RecommendationApproval(models.Model):
-    _inherit = 'gt.slotting.recommendation'
+    _name = 'gt.slotting.recommendation'
+    _inherit = ['gt.slotting.recommendation', 'mail.thread', 'mail.activity.mixin']
 
     workflow_state = fields.Selection([(v, v.replace('_', ' ').title()) for v in (
         'pending', 'approved', 'transfer_created', 'in_progress', 'completed', 'rejected',
@@ -150,6 +151,19 @@ class RecommendationApproval(models.Model):
 
     def _event(self, event, previous=None, reason=None, data=None, actor=None):
         return self.env['gt.slotting.audit']._emit(self, event, previous, reason, data, actor)
+
+    def _review_activity(self, summary, deadline=None):
+        manager = self.plan_id.run_id.policy_id.manager_id
+        if (not manager or not manager.has_group('gt_warehouse_slotting_advisor.group_manager')
+                or self.company_id not in manager.company_ids or self.warehouse_id not in manager.slotting_warehouse_ids):
+            return
+        todo = self.env.ref('mail.mail_activity_data_todo')
+        existing = self.env['mail.activity'].sudo().search([('res_model','=','gt.slotting.recommendation'),
+            ('res_id','=',self.id),('activity_type_id','=',todo.id),('user_id','=',manager.id),('summary','=',summary)],limit=1)
+        if not existing:
+            # Generic operational text only; never put financial assumptions in notifications.
+            self.sudo().activity_schedule('mail.mail_activity_data_todo', user_id=manager.id,
+                summary=summary, date_deadline=deadline or fields.Date.today())
 
     def _live_evidence(self, picking=None):
         evidence = self._revalidate_live(picking=picking)
@@ -193,6 +207,8 @@ class RecommendationApproval(models.Model):
                 values['workflow_state'] = 'stale'
             self._workflow_write(values)
             self._event('RECOMMENDATION_REVALIDATED' if evidence['eligible'] else 'REVALIDATION_FAILED', previous, data=evidence)
+            if not evidence['eligible']:
+                self._review_activity('Slotting relocation requires review')
         return True
 
     def action_approve(self, comment=None):
@@ -218,6 +234,7 @@ class RecommendationApproval(models.Model):
                 validation_evidence=evidence, validation_at=fields.Datetime.now()))
             self._event('COMMITMENT_CREATED', previous)
             self._event('RECOMMENDATION_APPROVED', previous, reason=comment, data=evidence)
+            self._review_activity('Approved slotting relocation awaits draft transfer')
         return True
 
     def _reason(self, reason):
@@ -236,6 +253,8 @@ class RecommendationApproval(models.Model):
             self._workflow_write(dict(workflow_state=state, decision_reason=reason, decided_by=self.env.uid,
                 decided_at=fields.Datetime.now(), review_date=review_date))
             self._event('RECOMMENDATION_' + state.upper(), previous, reason)
+            if state == 'deferred' and review_date:
+                self._review_activity('Review deferred slotting recommendation', review_date)
         return True
 
     def action_reject(self, reason=None):
@@ -305,6 +324,7 @@ class RecommendationApproval(models.Model):
             self._workflow_write(dict(workflow_state='cancelled', decision_reason=reason,
                 decided_by=self.env.uid, decided_at=fields.Datetime.now()))
             self._event('RECOMMENDATION_CANCELLED', previous, reason)
+            self._review_activity('Slotting relocation cancelled')
         return True
 
     def action_reconcile(self):
@@ -312,7 +332,14 @@ class RecommendationApproval(models.Model):
         with self.env.cr.savepoint():
             self._fence()
             if self.picking_id:
-                self.picking_id._slotting_sync()
+                try:
+                    with self.env.cr.savepoint():
+                        self.picking_id._slotting_sync()
+                except ValidationError:
+                    self._workflow_write(dict(workflow_state='blocked', validation_at=fields.Datetime.now(),
+                        validation_evidence=dict(eligible=False,reasons=['INCONSISTENT_STOCK_EVIDENCE'])))
+                    self._event('TRANSFER_EXECUTION_BLOCKED', reason='Inconsistent standard inventory evidence')
+                    self._review_activity('Slotting relocation requires review')
             elif self.workflow_state == 'approved' and self.commitment_id.state != 'active':
                 raise ValidationError(_('Approval has no active capacity obligation.'))
             self._event('STATUS_RECONCILED')
