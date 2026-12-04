@@ -86,6 +86,12 @@ class Plan(models.Model):
 
     @api.model
     def _generate(self, run, predecessor=None, forced=None):
+        # A caller catching an exception cannot commit a partially completed scenario.
+        with self.env.cr.savepoint():
+            return self._build(run, predecessor=predecessor, forced=forced)
+
+    @api.model
+    def _build(self, run, predecessor=None, forced=None):
         run.ensure_one()
         run._authorize()
         if run.state != 'completed':
@@ -171,6 +177,20 @@ class Plan(models.Model):
                         sku['executable'], source_id, dest, leaf_ids=leaves)
                     if not result['eligible']:
                         rejected.update(result['reasons'])
+                        if any(pp[product_id][d] > dp[d] for d in ('length', 'width', 'height')):
+                            rejected['PRODUCT_DIMENSION_MISMATCH'] += 1
+                        for dimension in ('volume', 'weight'):
+                            available, required = result.get('available_bin_' + dimension), result.get('required_' + dimension)
+                            if available is not None and required is not None and required > available + 1e-9:
+                                rejected['INSUFFICIENT_BIN_' + dimension.upper()] += 1
+                        if 'RACK_OVER_CAPACITY' in result['reasons']:
+                            rejected['INSUFFICIENT_RACK_LOAD'] += 1
+                        affected = [o for o in ledger.obligations if o['destination_id'] == dest or
+                                    ledger.rack_ids(o['destination_id']) & ledger.rack_ids(dest)]
+                        if any(o['kind'] == 'pending' for o in affected):
+                            rejected['PENDING_INBOUND_CAPACITY_CONFLICT'] += 1
+                        if any(o['kind'] == 'simulated' for o in affected):
+                            rejected['COMPETING_RECOMMENDATION'] += 1
                         continue
                     f = financial(h.picks_per_day, sp.access_seconds, dp.access_seconds, policy)
                     if not f['eligible']:
@@ -223,6 +243,12 @@ class Plan(models.Model):
                     'Estimated operational labor value, not guaranteed cash savings',
                     'Independent advisory scenario; alternatives require a new revision and live validation',
                     'No outgoing capacity credited; deterministic greedy heuristic, not globally optimal'])
+            snapshot['diagnostics'] = [dict(code=code, severity='information' if code in (
+                'NO_RELIABLE_PICK_HISTORY', 'NO_ACCESSIBILITY_IMPROVEMENT', 'NO_FEASIBLE_DESTINATION',
+                'NO_ELIGIBLE_DESTINATION') else 'warning' if code in ('NON_POSITIVE_NET_BENEFIT',
+                'MINIMUM_BENEFIT_NOT_MET', 'MAXIMUM_PAYBACK_EXCEEDED') else 'blocking',
+                corrective_action=_('Review stock, physical profiles, inbound obligations and policy assumptions; generate a new revision.'))
+                for code in sorted(set(codes) | set(rejected))]
             rows.append(dict(key=key, snapshot=snapshot, candidates=candidates, selected=selected_candidate, history=h, sku=sku))
             if candidates:
                 dest = selected_candidate['destination_id']
@@ -284,8 +310,20 @@ class Plan(models.Model):
                 net_benefit=currency.round(f.get('net_benefit', 0)), payback=f.get('payback') or 0,
                 roi=f.get('roi') or 0, roi_defined=f.get('roi') is not None,
                 state='recommended' if c else 'blocked', currency_id=currency.id,
+                blocking_codes=' '.join(row['snapshot']['reasons']),
+                incomplete_data=any(code.startswith(('MISSING_', 'UNKNOWN_', 'INVALID_')) for code in row['snapshot']['reasons']),
                 snapshot=row['snapshot'], reason=self._explain(row, currency)))
         recs = self.env['gt.slotting.recommendation']._insert(run, rec_values)
+        exceptions = []
+        for rec, row in zip(recs, rows):
+            if rec.state == 'blocked':
+                exceptions.append(dict(plan_id=plan.id, recommendation_id=rec.id, product_id=rec.product_id.id,
+                    source_id=rec.source_id.id, title=_('Blocked source relocation'), severity='warning'
+                    if all(d['severity'] != 'blocking' for d in row['snapshot']['diagnostics']) else 'blocking',
+                    detail=rec.reason, corrective_action=_('Review the structured diagnostics and create a new planning revision.'),
+                    snapshot=dict(diagnostics=row['snapshot']['diagnostics'], rejected=row['snapshot']['rejected'])))
+        if exceptions:
+            self.env['gt.slotting.plan.exception']._insert(run, exceptions)
         candidate_values = []
         for rec, row in zip(recs, rows):
             for rank, c in enumerate(row['candidates'], 1):
@@ -363,6 +401,90 @@ class Recommendation(models.Model):
     state = fields.Selection([('recommended', 'Recommended'), ('blocked', 'Blocked')], required=True, index=True)
     reason = fields.Text()
     candidate_ids = fields.One2many('gt.slotting.candidate', 'recommendation_id')
+    blocking_codes = fields.Char(index=True)
+    incomplete_data = fields.Boolean()
+    source_access_seconds = fields.Float(compute='_compute_details')
+    destination_access_seconds = fields.Float(compute='_compute_details')
+    source_accessibility = fields.Char(compute='_compute_details')
+    destination_accessibility = fields.Char(compute='_compute_details')
+    daily_minutes = fields.Float(compute='_compute_details')
+    projected_hours = fields.Float(compute='_compute_details')
+    relocation_labor_hours = fields.Float(compute='_compute_details')
+    additional_expense = fields.Monetary(compute='_compute_details', currency_field='currency_id')
+    hourly_labor_cost = fields.Monetary(compute='_compute_details', currency_field='currency_id')
+    projection_working_days = fields.Integer(compute='_compute_details')
+    required_volume = fields.Float(compute='_compute_details')
+    required_weight = fields.Float(compute='_compute_details')
+    available_volume = fields.Float(compute='_compute_details')
+    available_weight = fields.Float(compute='_compute_details')
+    remaining_volume = fields.Float(compute='_compute_details')
+    remaining_weight = fields.Float(compute='_compute_details')
+    projected_rack_load = fields.Float(compute='_compute_details')
+    candidate_count = fields.Integer(compute='_compute_details')
+
+    @api.depends('snapshot', 'plan_id.snapshot')
+    def _compute_details(self):
+        for rec in self:
+            data = rec.snapshot or {}
+            selected = next((c for c in data.get('candidates', []) if c['destination_id'] == rec.destination_id.id), {})
+            f, cap = selected.get('financial', {}), selected.get('capacity', {})
+            source, dest = data.get('source_profile') or {}, selected.get('destination_profile', {})
+            policy = rec.plan_id.snapshot.get('policy', {})
+            rec.source_access_seconds = source.get('access_seconds', 0)
+            rec.destination_access_seconds = dest.get('access_seconds', 0)
+            rec.source_accessibility = source.get('accessibility', 'unknown')
+            rec.destination_accessibility = dest.get('accessibility', 'unknown')
+            rec.daily_minutes = f.get('daily_minutes', 0)
+            rec.projected_hours = f.get('projected_hours', 0)
+            rec.relocation_labor_hours = f.get('labor_hours', 0)
+            rec.hourly_labor_cost = policy.get('hourly_labor_cost', 0)
+            rec.additional_expense = policy.get('additional_expense', 0)
+            rec.projection_working_days = policy.get('projection_working_days', 0)
+            rec.required_volume = cap.get('required_volume', 0)
+            rec.required_weight = cap.get('required_weight', 0)
+            rec.available_volume = cap.get('available_bin_volume', 0)
+            rec.available_weight = cap.get('available_bin_weight', 0)
+            rec.remaining_volume = rec.available_volume - rec.required_volume
+            rec.remaining_weight = rec.available_weight - rec.required_weight
+            rec.projected_rack_load = max([r['projected_weight'] for r in selected.get('racks', [])], default=0)
+            rec.candidate_count = len(data.get('candidates', []))
+
+    def _revalidate_live(self):
+        """Phase 4 entry point: read-only fresh advisory check; no lock/approval guarantee."""
+        self.ensure_one()
+        self.check_access('read')
+        run = self.plan_id.run_id
+        run._authorize()
+        measurement = self.env['gt.slotting.measurement']
+        live = measurement._measure(run, run._locations())
+        obligations = self.env['gt.slotting.obligations']._collect(run)
+        products = {self.product_id.id} | {o['product_id'] for o in obligations}
+        profiles = {p.product_id.id: p for p in self.env['gt.slotting.product.profile'].search([
+            ('company_id', '=', self.company_id.id), ('product_id', 'in', list(products))])}
+        locations = self.env['stock.location'].with_context(active_test=False).search([
+            ('id', 'child_of', run.warehouse_id.view_location_id.id)])
+        ledger = Ledger(live, profiles, {l.id: l for l in locations}, obligations)
+        if not self.destination_id:
+            return dict(eligible=False, reasons=['NO_ELIGIBLE_DESTINATION'])
+        physical = measurement._validate_placement(run, ledger.live, profiles, self.product_id.id,
+            self.quantity, self.source_id.id, self.destination_id.id)
+        physical['reasons'].extend(ledger.reasons(self.destination_id.id))
+        historical = self.snapshot
+        stock = live['skus'].get((self.product_id.id, self.source_id.id), {})
+        if stock.get('physical') != historical['source']['physical']:
+            physical['reasons'].append('SOURCE_STOCK_CHANGED')
+        lp = self.env['gt.slotting.location.profile'].search([('company_id','=',self.company_id.id),
+            ('location_id','in',[self.source_id.id,self.destination_id.id])])
+        by_location = {p.location_id.id:p for p in lp}
+        if self.source_id.id not in by_location or self.destination_id.id not in by_location:
+            physical['reasons'].append('INVALID_PLANNING_SCOPE')
+            return dict(eligible=False, reasons=physical['reasons'])
+        f = financial(self.picks_per_day, by_location[self.source_id.id].access_seconds,
+            by_location[self.destination_id.id].access_seconds, {k:run.policy_id[k] for k in POLICY_KEYS})
+        physical['reasons'].extend(f['reasons'])
+        return dict(eligible=not physical['reasons'], reasons=sorted(set(physical['reasons'])),
+                    physical=physical, financial=f, obligations=obligations,
+                    assumptions='Revalidate again while acquiring Phase 4 commitments; no reservation acquired.')
     _source_unique = models.Constraint('UNIQUE(plan_id,product_id,source_id)', 'Only one full source SKU per plan.')
 
 
@@ -399,6 +521,22 @@ class Candidate(models.Model):
         rec = self.recommendation_id
         return self.env['gt.slotting.plan']._generate(self.plan_id.run_id, predecessor=self.plan_id,
             forced={(rec.product_id.id, rec.source_id.id): self.destination_id.id})._action()
+
+
+class PlanException(models.Model):
+    _name = 'gt.slotting.plan.exception'
+    _inherit = 'gt.slotting.plan.snapshot'
+    _description = 'Aggregated planning diagnostics'
+
+    plan_id = fields.Many2one('gt.slotting.plan', required=True, check_company=True, ondelete='restrict')
+    recommendation_id = fields.Many2one('gt.slotting.recommendation', required=True, check_company=True, ondelete='restrict')
+    product_id = fields.Many2one('product.product', required=True, check_company=True, ondelete='restrict')
+    source_id = fields.Many2one('stock.location', required=True, check_company=True, ondelete='restrict')
+    severity = fields.Selection([('information','Information'),('warning','Warning'),('blocking','Blocking')], required=True)
+    title = fields.Char(required=True)
+    detail = fields.Text()
+    corrective_action = fields.Text()
+    _one_per_source = models.Constraint('UNIQUE(recommendation_id)', 'Aggregate repeated destination diagnostics per source.')
 
 
 class RunPlanning(models.Model):

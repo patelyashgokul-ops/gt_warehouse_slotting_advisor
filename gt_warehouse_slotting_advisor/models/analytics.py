@@ -186,6 +186,10 @@ class Run(models.Model):
             self.env[model].check_access('read')
         policy = self.policy_id
         config = {'abc_a': policy.abc_a, 'abc_b': policy.abc_b, 'projection_working_days': policy.projection_working_days,
+                  'hourly_labor_cost': policy.hourly_labor_cost, 'relocation_minutes': policy.relocation_minutes,
+                  'additional_expense': policy.additional_expense, 'minimum_benefit': policy.minimum_benefit,
+                  'maximum_payback_days': policy.maximum_payback_days, 'candidate_count': policy.candidate_count,
+                  'currency_id': policy.currency_id.id, 'currency_rounding': policy.currency_id.rounding,
                   'working_days': self.working_days, 'operation_types': policy.picking_type_ids.ids,
                   'operation_type_details': [{'id': t.id, 'name': t.display_name, 'code': t.code} for t in policy.picking_type_ids],
                   'source_bin_details': [{'id': loc.id, 'name': loc.complete_name} for loc in self.source_bin_ids],
