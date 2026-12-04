@@ -5,6 +5,28 @@ from odoo.exceptions import AccessError, ValidationError
 from .obligations import Ledger
 
 
+def _export_with_unknowns(records, field_paths, parent, is_toplevel):
+    """Keep native ACL/related-field export checks; replace undefined display metrics.
+
+    A temporary database-ID column preserves row identity across native relational
+    expansions. It is removed before returning any exported data.
+    """
+    records.check_access('read')
+    rows = parent([['.id']]+field_paths,_is_toplevel_call=is_toplevel)
+    current = None
+    result = []
+    for row in rows:
+        if row[0]:
+            current = records.browse(int(row[0]))
+        values = row[1:]
+        unknown = current._unknown_export_fields() if current else set()
+        for index,path in enumerate(field_paths):
+            if len(path)==1 and path[0] in unknown:
+                values[index] = _('Not available')
+        result.append(values)
+    return result
+
+
 class MeasurementReports(models.AbstractModel):
     _inherit = 'gt.slotting.measurement'
 
@@ -74,6 +96,21 @@ class OccupancyReport(models.Model):
             r.projected_utilization = 100 * r.projected_volume / r.volume_limit if r.projected_complete and r.volume_limit > 0 else 0
             r.capacity_note = _('Known snapshot capacity') if r.projected_complete and r.volume_limit > 0 else _('Unknown / incomplete; numeric capacity values are not usable for decisions')
 
+    def _unknown_export_fields(self):
+        unknown = set()
+        if not self.volume_capacity_known: unknown.update(('volume_limit','remaining_volume'))
+        if not self.weight_capacity_known: unknown.update(('weight_limit','remaining_weight'))
+        if not self.complete: unknown.update(('remaining_volume','remaining_weight'))
+        if not self.complete or self.volume_limit<=0: unknown.add('volume_utilization')
+        if not self.complete or self.weight_limit<=0: unknown.add('weight_utilization')
+        if not self.projected_complete:
+            unknown.update(('pending_volume','committed_volume','projected_volume','projected_weight','projected_utilization'))
+        if self.volume_limit<=0: unknown.add('projected_utilization')
+        return unknown
+
+    def _export_rows(self, fields, *, _is_toplevel_call=True):
+        return _export_with_unknowns(self,fields,super()._export_rows,_is_toplevel_call)
+
 
 class RackReport(models.Model):
     _inherit = 'gt.slotting.rack.line'
@@ -104,6 +141,17 @@ class RackReport(models.Model):
             r.projected_utilization = 100*r.projected_weight/r.weight_limit if r.projected_complete and r.weight_limit > 0 else 0
             r.descendant_count = len(m.get('member_location_ids', []))
             r.capacity_note = _('Configured load estimate; not certified structural safety') if r.projected_complete else _('Unknown / incomplete load; utilization unavailable')
+
+    def _unknown_export_fields(self):
+        unknown = set()
+        if not self.weight_capacity_known: unknown.update(('weight_limit','remaining_weight'))
+        if not self.complete or self.weight_limit<=0: unknown.add('weight_utilization')
+        if not self.projected_complete: unknown.update(('projected_weight','additional_weight','remaining_weight','projected_utilization'))
+        if self.weight_limit<=0: unknown.add('projected_utilization')
+        return unknown
+
+    def _export_rows(self, fields, *, _is_toplevel_call=True):
+        return _export_with_unknowns(self,fields,super()._export_rows,_is_toplevel_call)
 
 
 class ExecutionReport(models.Model):

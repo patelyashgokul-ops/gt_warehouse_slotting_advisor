@@ -211,16 +211,20 @@ class SchedulePolicy(models.Model):
         if not self.notify_manager:
             return
         manager = self.manager_id
+        todo = self.env.ref('mail.mail_activity_data_todo')
+        existing = self.env['mail.activity'].sudo().search([('res_model','=',job._name),('res_id','=',job.id),('activity_type_id','=',todo.id)])
         if (not manager.active or not manager.has_group('gt_warehouse_slotting_advisor.group_manager')
                 or self.company_id not in manager.company_ids or self.warehouse_id not in manager.slotting_warehouse_ids):
+            existing.unlink()
             return
         target = job.sudo().with_context({})
         # Dedicated model/occurrence provides stable activity identity, generic text.
-        todo = self.env.ref('mail.mail_activity_data_todo')
-        existing = self.env['mail.activity'].sudo().search([('res_model','=',job._name),('res_id','=',job.id),('activity_type_id','=',todo.id)])
+        summary = _('Warehouse analysis available') if job.state=='completed' else _('Scheduled warehouse analysis requires review')
         if not existing:
             target.activity_schedule('mail.mail_activity_data_todo',user_id=manager.id,
-                summary=_('Warehouse analysis available') if job.state=='completed' else _('Scheduled warehouse analysis requires review'))
+                summary=summary)
+        else:
+            existing.write({'summary':summary,'user_id':manager.id})
 
 
 class ScheduleExecution(models.Model):

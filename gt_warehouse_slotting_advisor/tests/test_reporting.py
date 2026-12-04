@@ -129,6 +129,8 @@ class TestReporting(SlottingFixture):
         self.assertFalse(self.dashboard()['capacity']['complete'])
         self.assertTrue(self.dashboard()['issues'])
         self.assertTrue(run.exception_ids.mapped('corrective_action'))
+        rows=run.occupancy_ids.with_user(self.users['viewer']).export_data(['location_id/name','volume_utilization','complete'])['datas']
+        self.assertTrue(any(row[1]=='Not available' for row in rows))
 
     def test_P5_T045_T064_independent_arithmetic(self):
         m=effort_metrics(100,120,4000,3000,1,1)
