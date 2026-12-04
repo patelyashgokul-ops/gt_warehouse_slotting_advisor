@@ -418,7 +418,7 @@ class TestReporting(SlottingFixture):
         self.assertEqual(job.activity_ids.user_id,self.users['manager'])
         self.assertFalse(job.activity_ids.filtered(lambda a:'labor' in (a.summary or '').lower()))
         self.users['manager'].write({'slotting_warehouse_ids':[Command.clear()]})
-        policy._notify_schedule(job)
+        policy.sudo()._notify_schedule(job)
         self.assertFalse(job.activity_ids)
         self.rejects(lambda:job.with_user(self.users['operator']).export_data(['failure_summary','run_id/configuration']))
 
@@ -437,7 +437,9 @@ class TestReporting(SlottingFixture):
         self.rejects(lambda:comparison._prepare(baseline,zero,rec))
         changed_scope=after('2026-12-02','2026-12-03',[self.destination.id])
         self.rejects(lambda:comparison._prepare(baseline,changed_scope,rec))
-        self.rejects(lambda:comparison._prepare(baseline,followup,rec|rec.plan_id.recommendation_ids))
+        unfinished=self.generate(followup).recommendation_ids[:1]
+        self.rejects(lambda:comparison._prepare(baseline,followup,unfinished))
+        self.rejects(lambda:comparison._prepare(baseline,followup,rec|unfinished))
 
 
 def picking_data(picking):
