@@ -31,6 +31,10 @@ Administrator installation
 4. In Settings / Users, assign Viewer, Planner or Manager and explicit Authorized
    slotting warehouses. Retain appropriate allowed companies and standard Inventory
    permissions. Native export also requires Odoo's Export permission.
+   Product physical profiles are shared company measurements. Access requires an
+   authorized warehouse in that company; an advisor role or company access alone
+   is insufficient. Warehouse-owned policies, analyses and plans use exact
+   warehouse scope.
 5. Follow customer_guide.rst to configure one warehouse and reviewed physical data.
    Neither installation nor scheduling defaults move stock. Both scheduling controls
    start disabled. No commercial demonstration inventory loads automatically.
