@@ -4,6 +4,7 @@
  'maintainer': 'Golok Technology',
  'support': 'patelyash.gokul@gmail.com',
  'website': 'mailto:patelyash.gokul@gmail.com?subject=Schedule%20Demo%20-%20Warehouse%20Slotting%20Advisor',
+ 'live_test_url': 'https://mail.google.com/mail/?view=cm&fs=1&to=patelyash.gokul%40gmail.com&su=Schedule%20Demo%20-%20Warehouse%20Slotting%20Advisor',
  'category': 'Inventory/Inventory',
  'license': 'OPL-1',
  'price': 179.0,
