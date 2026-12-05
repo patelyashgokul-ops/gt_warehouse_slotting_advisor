@@ -1,0 +1,8 @@
+Copyright 2026 Golok Technology.
+
+These six original PNG line icons were created for Warehouse Slotting Advisor
+using basic geometric drawing operations. They contain no third-party logos,
+icon fonts, remote resources or copied commercial artwork.
+
+Distributed under the addon's OPL-1 license; see the root LICENSE file.
+Development provenance: .test/warehouse_slotting_advisor/phase_06/build_approved_listing.py
