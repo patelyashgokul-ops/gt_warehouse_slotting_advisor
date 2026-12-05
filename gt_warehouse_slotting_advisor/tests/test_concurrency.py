@@ -53,8 +53,10 @@ class TestSlottingConcurrency(BaseCase):
             env=api.Environment(cr,1,{})
             company=env['res.company'].create({'name':'P6 first-profile regression '+uuid.uuid4().hex[:8]})
             product=env['product.product'].create({'name':'P6 duplicate-profile regression'})
+            warehouse=env['stock.warehouse'].create(dict(name='P6 profile race warehouse',
+                code='P6R',company_id=company.id))
             user=env['res.users'].create(dict(name='P6 configuration manager',login=uuid.uuid4().hex,
-                company_id=company.id,company_ids=[(6,0,company.ids)],group_ids=[(6,0,[env.ref('base.group_user').id,
+                company_id=company.id,company_ids=[(6,0,company.ids)],slotting_warehouse_ids=[(6,0,warehouse.ids)],group_ids=[(6,0,[env.ref('base.group_user').id,
                 env.ref('gt_warehouse_slotting_advisor.group_manager').id])]))
             ids=(company.id,product.id,user.id);cr.commit()
         barrier=Barrier(2)
